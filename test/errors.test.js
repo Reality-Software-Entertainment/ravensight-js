@@ -1018,6 +1018,8 @@ test('scrubText follows the contract rules', () => {
     // name made of shorter words stays only where code names sit (a call,
     // or after '.' or '::'); with no such context it is a token.
     ['camel ThisIsAVeryLongFunctionNameWithoutDigits() goes', 'camel [token]() goes'],
+    ['at Menu.OnPointerClickHandlerImplementationForTheMenu() stays', 'at Menu.OnPointerClickHandlerImplementationForTheMenu() stays'],
+    ['POST api.example.com/v1/leaderboards/weekly/global 500', 'POST api.example.com/v1/leaderboards/weekly/global 500'],
     ['at Menu.ThisIsVeryLong_FunctionNameWithoutDigits stays', 'at Menu.ThisIsVeryLong_FunctionNameWithoutDigits stays'],
     ['at ThisIsVeryLong_FunctionNameWithoutDigits (menu.js:3)', 'at ThisIsVeryLong_FunctionNameWithoutDigits (menu.js:3)'],
     ['name ThisIsVeryLong_FunctionNameWithoutDigits alone', 'name [token] alone'],
@@ -1044,6 +1046,9 @@ test('scrubText produces every shared contract vector', () => {
   const failed = SCRUB_VECTORS.cases.filter(({ in: input, out }) => scrubText(input) !== out).map(({ name }) => name);
   assert.deepEqual(failed, []);
   for (const { name, in: input, out } of SCRUB_VECTORS.cases) assert.equal(scrubText(input), out, name);
+  for (const { name, in: input } of SCRUB_VECTORS.cases) {
+    assert.equal(scrubText(scrubText(input)), scrubText(input), name + ' (idempotent)');
+  }
 });
 
 test('a 200,000 character line is cut before the scrub, so capture stays fast', async (t) => {

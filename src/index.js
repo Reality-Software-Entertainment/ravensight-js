@@ -815,20 +815,21 @@ function isPriorityCapture(capture) {
   return capture.severity === 'error' && capture.source !== 'console';
 }
 
-const WORD_PARTS = [/^[a-z0-9]+$/, /^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$/, /^[A-Z0-9]{1,6}$/];
-const ACRONYM = WORD_PARTS[2];
+const LOWER_WORD = /^[a-z0-9]+$/;
+const CAMEL_WORD = /^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$/;
+const ACRONYM = /^[A-Z0-9]{1,6}$/;
 const TRAILING_NUMBER = /^[^0-9]*[0-9]{0,4}$/;
 
 /**
- * A word part: lowercase, CamelCase or an acronym, under 32 characters.
- * Outside an acronym its digits are one run of at most 4 at its end
- * (slot2, Level2, 2026), so abc123def456 is not a word.
+ * A word part: an acronym of 1 to 6 capitals or digits, or lowercase under
+ * 32 characters, or CamelCase of any length. Outside an acronym its digits
+ * are one run of at most 4 at its end (slot2, Level2), so abc123def456 is
+ * not a word.
  */
 function isWordPart(part) {
   return (
-    part.length < 32 &&
-    WORD_PARTS.some((word) => word.test(part)) &&
-    (ACRONYM.test(part) || TRAILING_NUMBER.test(part))
+    ACRONYM.test(part) ||
+    (((LOWER_WORD.test(part) && part.length < 32) || CAMEL_WORD.test(part)) && TRAILING_NUMBER.test(part))
   );
 }
 
@@ -841,8 +842,9 @@ function isWords(text) {
  * True when a long run is kept. `before` and `after` are the two characters
  * on each side. A name (no digit, no '/', made of words) stays only where
  * code names sit: followed by '(' or ' (', or right after '.' or '::'. A
- * path has '/', every piece empty or under 32 and made of words, and starts
- * with '/' or is followed by '.' and a letter or digit.
+ * path has '/', every piece made of words, and evidence: it starts with
+ * '/', comes right after '.' (a host or file name), or is followed by '.'
+ * and a letter, digit or '[' (an extension, or a run already scrubbed).
  */
 function keepRun(run, before, after) {
   if (!/[\d/]/.test(run)) {
@@ -851,8 +853,8 @@ function keepRun(run, before, after) {
   }
   return (
     run.includes('/') &&
-    (run.charCodeAt(0) === 47 || /^\.[A-Za-z0-9]/.test(after)) &&
-    run.split('/').every((piece) => piece === '' || (piece.length < 32 && isWords(piece)))
+    (run.charCodeAt(0) === 47 || before.endsWith('.') || /^\.[A-Za-z0-9[]/.test(after)) &&
+    run.split('/').every(isWords)
   );
 }
 
