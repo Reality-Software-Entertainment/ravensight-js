@@ -1020,6 +1020,8 @@ test('scrubText follows the contract rules', () => {
     ['camel ThisIsAVeryLongFunctionNameWithoutDigits() goes', 'camel [token]() goes'],
     ['at Menu.OnPointerClickHandlerImplementationForTheMenu() stays', 'at Menu.OnPointerClickHandlerImplementationForTheMenu() stays'],
     ['POST api.example.com/v1/leaderboards/weekly/global 500', 'POST api.example.com/v1/leaderboards/weekly/global 500'],
+    ['at addons/inventory/ui/slots/controller.gd:3', 'at addons/inventory/ui/slots/controller.gd:3'],
+    ['at addons/inventory/ui/slots/controller.abcdefg now', 'at [token].abcdefg now'],
     ['at Menu.ThisIsVeryLong_FunctionNameWithoutDigits stays', 'at Menu.ThisIsVeryLong_FunctionNameWithoutDigits stays'],
     ['at ThisIsVeryLong_FunctionNameWithoutDigits (menu.js:3)', 'at ThisIsVeryLong_FunctionNameWithoutDigits (menu.js:3)'],
     ['name ThisIsVeryLong_FunctionNameWithoutDigits alone', 'name [token] alone'],

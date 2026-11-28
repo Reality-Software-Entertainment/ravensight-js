@@ -804,7 +804,7 @@ const SCRUB_RULES = [
   [
     /[A-Za-z0-9+/=_-]{32,}/g,
     (run, offset, whole) =>
-      keepRun(run, whole.slice(Math.max(0, offset - 2), offset), whole.slice(offset + run.length, offset + run.length + 2))
+      keepRun(run, whole.slice(Math.max(0, offset - 2), offset), whole.slice(offset + run.length, offset + run.length + 8))
         ? run
         : '[token]',
   ],
@@ -819,6 +819,9 @@ const LOWER_WORD = /^[a-z0-9]+$/;
 const CAMEL_WORD = /^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$/;
 const ACRONYM = /^[A-Z0-9]{1,6}$/;
 const TRAILING_NUMBER = /^[^0-9]*[0-9]{0,4}$/;
+// A file extension after a path: a dot and 1 to 6 letters or digits that
+// end there, or a dot and '[' (a run already scrubbed).
+const EXTENSION = /^\.(?:[A-Za-z0-9]{1,6}(?![A-Za-z0-9])|\[)/;
 
 /**
  * A word part: an acronym of 1 to 6 capitals or digits, or lowercase under
@@ -839,21 +842,22 @@ function isWords(text) {
 }
 
 /**
- * True when a long run is kept. `before` and `after` are the two characters
- * on each side. A name (no digit, no '/', made of words) stays only where
+ * True when a long run is kept. `before` is the two characters before the
+ * run, `after` the eight after it. A name (no digit, no '/', made of words) stays only where
  * code names sit: followed by '(' or ' (', or right after '.' or '::'. A
  * path has '/', every piece made of words, and evidence: it starts with
- * '/', comes right after '.' (a host or file name), or is followed by '.'
- * and a letter, digit or '[' (an extension, or a run already scrubbed).
+ * '/', comes right after '.' (a host or file name), or is followed by a
+ * dot and 1 to 6 letters or digits that end there (an extension) or by '.['
+ * (a run already scrubbed).
  */
 function keepRun(run, before, after) {
   if (!/[\d/]/.test(run)) {
-    const code = after.charAt(0) === '(' || after === ' (' || before.endsWith('.') || before === '::';
+    const code = after.charAt(0) === '(' || after.startsWith(' (') || before.endsWith('.') || before === '::';
     return code && isWords(run);
   }
   return (
     run.includes('/') &&
-    (run.charCodeAt(0) === 47 || before.endsWith('.') || /^\.[A-Za-z0-9[]/.test(after)) &&
+    (run.charCodeAt(0) === 47 || before.endsWith('.') || EXTENSION.test(after)) &&
     run.split('/').every(isWords)
   );
 }

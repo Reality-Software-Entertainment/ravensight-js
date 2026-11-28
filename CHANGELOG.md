@@ -14,7 +14,8 @@
     by `_` or `-`) is caught, quoted or not.
   * A path has every piece made of words and evidence that it is a path: it
     starts with `/`, comes right after `.` (a host or file name, so a failed
-    request message keeps its path), or is followed by a file extension.
+    request message keeps its path), or is followed by a short file
+    extension (a dot and 1 to 6 letters or digits that end there).
     `ab12cd/ef34gh/...` and a path with an opaque id in it are caught.
   * The cost: a long name with no call or member context and a relative
     folder with no extension or host become `[token]`.
