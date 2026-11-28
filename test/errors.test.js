@@ -663,7 +663,7 @@ test('console arguments are not stringified when no trail or capture will use th
   assert.equal(dom.consoleCalls.error.length, ERROR_CAPS.console + 1, 'the console still gets every call');
 });
 
-test('console.error chains to the original and is a capped warning capture', async (t) => {
+test('console.error chains to the original and is a capped error capture', async (t) => {
   const dom = withDom(t);
   const clock = fakeClock();
   const { rs } = await startCapturing(t, dom, {}, { now: clock });
@@ -673,7 +673,7 @@ test('console.error chains to the original and is a capped warning capture', asy
   assert.equal(dom.consoleCalls.error[0][1], thrown, 'the original sees the same arguments');
   const [data] = errors(rs);
   assert.equal(data.rs_source, 'console');
-  assert.equal(data.rs_severity, 'warning');
+  assert.equal(data.rs_severity, 'error', 'a log line at error level is an error, as in the Godot SDK');
   assert.equal(data.rs_message, 'could not save Error: save failed');
   assert.equal(data.rs_error_type, 'Error');
   for (let i = 0; i < 20; i++) {
@@ -807,11 +807,11 @@ test('a click on a button that changes nothing for the window is a dead click', 
 test('the accessible name prefers aria-label and is scrubbed and cut', async (t) => {
   const dom = withDom(t);
   const { rs } = await startCapturing(t, dom);
-  const button = element('div', { attrs: { role: 'button', 'aria-label': 'Invite friend@example.com ' + 'x'.repeat(100) } });
+  const button = element('div', { attrs: { role: 'button', 'aria-label': 'Invite friend@example.com ' + 'xx '.repeat(34) } });
   dom.fire('document', 'click', { target: button });
   await sleep(60);
   const message = errors(rs)[0].rs_message;
-  assert.match(message, /^Dead click: div Invite \[email\] x+$/);
+  assert.match(message, /^Dead click: div Invite \[email\] (?:xx ?)+$/);
   assert.equal(message.length, 'Dead click: div '.length + 60);
 });
 
@@ -1014,7 +1014,11 @@ test('scrubText follows the contract rules', () => {
     ['key gt_live_AbC123 used', 'key [token] used'],
     ['hex 0123456789abcdef0123456789abcdef!', 'hex [token]!'],
     ['b64 QWxhZGRpbjpvcGVuIHNlc2FtZQ1234567890== x', 'b64 [token] x'],
-    ['camel ThisIsAVeryLongFunctionNameWithoutDigits stays', 'camel ThisIsAVeryLongFunctionNameWithoutDigits stays'],
+    // Contract 7: one name part of 32 or more characters is a token; shorter parts stay.
+    ['camel ThisIsAVeryLongFunctionNameWithoutDigits goes', 'camel [token] goes'],
+    ['camel ThisIsVeryLong_FunctionNameWithoutDigits stays', 'camel ThisIsVeryLong_FunctionNameWithoutDigits stays'],
+    ['dir ab12cd/ef34gh/ij56kl/mn78op/qr90st/uv12wx', 'dir [token]'],
+    ['at /Game/Maps/Level2/Sublevels/Arena_Night_Variant_Two', 'at /Game/Maps/Level2/Sublevels/Arena_Night_Variant_Two'],
     ['from 192.168.1.20 ok', 'from [ip] ok'],
     ['v6 2001:db8:85a3::8a2e:370:7334 and ::1 and fe80:0:0:0:0:0:0:1', 'v6 [ip] and [ip] and [ip]'],
     ['std::vector and 12:30:45 stay', 'std::vector and 12:30:45 stay'],
@@ -1030,7 +1034,10 @@ test('scrubText follows the contract rules', () => {
 });
 
 test('scrubText produces every shared contract vector', () => {
+  assert.equal(SCRUB_VECTORS.version, 7, 'built to scrub contract version 7');
   assert.ok(SCRUB_VECTORS.cases.length > 0);
+  const failed = SCRUB_VECTORS.cases.filter(({ in: input, out }) => scrubText(input) !== out).map(({ name }) => name);
+  assert.deepEqual(failed, []);
   for (const { name, in: input, out } of SCRUB_VECTORS.cases) assert.equal(scrubText(input), out, name);
 });
 

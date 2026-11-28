@@ -577,7 +577,7 @@ that the dashboard groups into issues.
 | `unhandled_rejection` | A promise rejection nothing handled. | `error` |
 | `request` | A `fetch` or `XMLHttpRequest` that answered 5xx or never reached the server. | `error` |
 | `request` | One that answered 4xx, and a script, image, style or media file that failed to load. | `warning` |
-| `console` | A `console.error` call, at most 5 a session. | `warning` |
+| `console` | A `console.error` call, at most 5 a session. | `error` (`warning` before 0.12.2) |
 | `dead_click` | A click on a button followed by 2 seconds with no change to the page, no navigation, no request and no `track` call. | `warning` |
 
 A failed request is sent as its method, host and path with ids replaced, never

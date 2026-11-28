@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.2 - 2026-11-28
+
+* Scrub contract version 7. A run of 32 or more letters, digits and
+  `+ / = _ -` is now `[token]` unless it is a name or a path. A name has no
+  digit and no `/`, and each part between `_` or `-` is lowercase, CamelCase
+  or a short acronym under 32 characters, so a digit-free secret (mixed case,
+  base64 with `+` or `=`) is caught. A path must also start with `/` or be
+  followed by a file extension, so a secret shaped like `ab12cd/ef34gh/...`
+  is caught. The cost: a single name part of 32 or more characters and a
+  relative folder with no extension become `[token]`.
+* A `console.error` capture is sent with severity `error`, not `warning`, to
+  match the Godot SDK. 4xx requests, failed files and dead clicks stay
+  `warning`. Issues already grouped are unchanged; only new events carry the
+  new severity.
+
 ## 0.12.1 - 2026-11-21
 
 * A page restored from the back-forward cache (the player leaves and comes

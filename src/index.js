@@ -7,7 +7,7 @@
  * Docs: https://ravensight.io/docs/
  */
 
-export const VERSION = '0.12.1';
+export const VERSION = '0.12.2';
 
 export const DEFAULT_API_URL = 'https://api.ravensight.io/api/v1';
 
@@ -777,8 +777,7 @@ function unwrapFn(fn) {
  * a URL loses any user:password@, then its query and fragment; bearer tokens, JWT-shaped strings,
  * `gt_` keys become [token]; emails become [email]; home directories become
  * ~; IPv4 and IPv6 addresses become [ip]; a run of 32 or more base64 or hex
- * characters with a digit in it becomes [token], unless it is a path of
- * path words.
+ * characters becomes [token] unless it is a name or a path (contract 7).
  */
 const SCRUB_RULES = [
   // Anchored at a word boundary or a non-class character, so a long run
@@ -799,29 +798,35 @@ const SCRUB_RULES = [
     // An address has a digit somewhere, so a scope like Face::Add is kept.
     (match, before, address) => (/\d/.test(address) ? before + '[ip]' : match),
   ],
-  // A run with no digit is an identifier, not a secret. A run with '/' is
-  // kept only when every piece is a path word, so file paths survive and a
-  // secret with slashes does not.
-  [/[A-Za-z0-9+/=_-]{32,}/g, (run) => (/\d/.test(run) && !isPathRun(run) ? '[token]' : run)],
+  // A long run is a token unless it is a name or a path (contract 7):
+  // a digit-free secret is caught, and a slashed run needs a leading '/' or
+  // a file extension after it to count as a path.
+  [/[A-Za-z0-9+/=_-]{32,}/g, (run, offset, whole) => (keepRun(run, whole.slice(offset + run.length, offset + run.length + 2)) ? run : '[token]')],
 ];
 
-const PATH_PARTS = [/^[a-z0-9]+$/, /^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$/, /^[A-Z0-9]{1,6}$/];
+/** A thrown error, a rejection or a failed request: never pushed out of the boot hold by a console line. */
+function isPriorityCapture(capture) {
+  return capture.severity === 'error' && capture.source !== 'console';
+}
+
+const WORD_PARTS = [/^[a-z0-9]+$/, /^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$/, /^[A-Z0-9]{1,6}$/];
+
+/** True when every '_' or '-' part is empty or a word part under 32 characters. */
+function isWords(text) {
+  return text.split(/[_-]/).every((part) => part === '' || (part.length < 32 && WORD_PARTS.some((word) => word.test(part))));
+}
 
 /**
- * True when a long run is a path: it has '/' and every piece is empty or a
- * path word under 32 characters. A path word is one or more parts joined by
- * '_' or '-', each part lowercase, CamelCase or an acronym of 1 to 6
- * capitals or digits.
+ * True when a long run is kept: a name (no digit, no '/', made of words) or
+ * a path (has '/', every piece empty or under 32 and made of words, and it
+ * starts with '/' or `after` starts with '.' and a letter or digit).
  */
-function isPathRun(run) {
+function keepRun(run, after) {
+  if (!/[\d/]/.test(run)) return isWords(run);
   return (
     run.includes('/') &&
-    run.split('/').every(
-      (piece) =>
-        piece === '' ||
-        (piece.length < 32 &&
-          piece.split(/[_-]/).every((part) => part !== '' && PATH_PARTS.some((word) => word.test(part)))),
-    )
+    (run.charCodeAt(0) === 47 || /^\.[A-Za-z0-9]/.test(after)) &&
+    run.split('/').every((piece) => piece === '' || (piece.length < 32 && isWords(piece)))
   );
 }
 
@@ -1184,7 +1189,8 @@ function onConsole(level, args) {
     if (level === 'error') {
       client._captureAuto({
         source: 'console',
-        severity: 'warning',
+        // A log line at error level is an error, as in the Godot SDK (contract 7).
+        severity: 'error',
         message: text,
         type: thrown ? errorTypeOf(thrown) : undefined,
         stack: thrown && typeof thrown.stack === 'string' ? thrown.stack : undefined,
@@ -2552,12 +2558,13 @@ export class Ravensight {
     if (!this._errorHooked || !this.isActive) return false;
     if (!this._errorAnswered) {
       // Before the first answer: hold, unscrubbed caps applied later on release.
-      // Warnings (console lines, requests, dead clicks) never push a real
-      // error out: a full hold makes room for an error by dropping the
-      // oldest warning.
+      // Console lines, 4xx requests, failed files and dead clicks never push
+      // a thrown error or a failed request out: a full hold makes room for
+      // one by dropping the oldest of the others. A console line is sent as
+      // severity 'error' but keeps its lower place here.
       const held = this._bootErrors;
       if (held.length >= MAX_BOOT_ERRORS) {
-        const at = capture.severity === 'error' ? held.findIndex((c) => c.severity !== 'error') : -1;
+        const at = isPriorityCapture(capture) ? held.findIndex((c) => !isPriorityCapture(c)) : -1;
         this.stats.errorsCapped += 1;
         if (at < 0) return false;
         held.splice(at, 1);
