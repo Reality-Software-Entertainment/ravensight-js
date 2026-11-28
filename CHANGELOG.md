@@ -3,13 +3,20 @@
 ## 0.12.2 - 2026-11-28
 
 * Scrub contract version 7. A run of 32 or more letters, digits and
-  `+ / = _ -` is now `[token]` unless it is a name or a path. A name has no
-  digit and no `/`, and each part between `_` or `-` is lowercase, CamelCase
-  or a short acronym under 32 characters, so a digit-free secret (mixed case,
-  base64 with `+` or `=`) is caught. A path must also start with `/` or be
-  followed by a file extension, so a secret shaped like `ab12cd/ef34gh/...`
-  is caught. The cost: a single name part of 32 or more characters and a
-  relative folder with no extension become `[token]`.
+  `+ / = _ -` is now `[token]` unless it is a name or a path.
+  * A word part is lowercase, CamelCase or a short acronym under 32
+    characters, and outside an acronym its digits are one run of at most 4
+    at its end (`slot2`, `Level2`, `2026`), so `abc123def456` is not a word.
+  * A name has no digit and no `/`, is made of words, and reads as code: it
+    is followed by `(` or ` (`, or comes right after `.` or `::`. A
+    digit-free secret (mixed case, base64 with `+` or `=`, or words joined
+    by `_` or `-`) is caught, quoted or not.
+  * A path must start with `/` or be followed by a file extension, and every
+    piece must be made of words, so `ab12cd/ef34gh/...` and a path with an
+    opaque id in it are caught.
+  * The cost: a long name with no call or member context, a single name part
+    of 32 or more characters, and a relative folder with no extension
+    become `[token]`.
 * A `console.error` capture is sent with severity `error`, not `warning`, to
   match the Godot SDK. 4xx requests, failed files and dead clicks stay
   `warning`. Issues already grouped are unchanged; only new events carry the

@@ -1014,9 +1014,14 @@ test('scrubText follows the contract rules', () => {
     ['key gt_live_AbC123 used', 'key [token] used'],
     ['hex 0123456789abcdef0123456789abcdef!', 'hex [token]!'],
     ['b64 QWxhZGRpbjpvcGVuIHNlc2FtZQ1234567890== x', 'b64 [token] x'],
-    // Contract 7: one name part of 32 or more characters is a token; shorter parts stay.
-    ['camel ThisIsAVeryLongFunctionNameWithoutDigits goes', 'camel [token] goes'],
-    ['camel ThisIsVeryLong_FunctionNameWithoutDigits stays', 'camel ThisIsVeryLong_FunctionNameWithoutDigits stays'],
+    // Contract 7: one name part of 32 or more characters is a token; a long
+    // name made of shorter words stays only where code names sit (a call,
+    // or after '.' or '::'); with no such context it is a token.
+    ['camel ThisIsAVeryLongFunctionNameWithoutDigits() goes', 'camel [token]() goes'],
+    ['at Menu.ThisIsVeryLong_FunctionNameWithoutDigits stays', 'at Menu.ThisIsVeryLong_FunctionNameWithoutDigits stays'],
+    ['at ThisIsVeryLong_FunctionNameWithoutDigits (menu.js:3)', 'at ThisIsVeryLong_FunctionNameWithoutDigits (menu.js:3)'],
+    ['name ThisIsVeryLong_FunctionNameWithoutDigits alone', 'name [token] alone'],
+    ['load /v1/files/abc123def456ghi789/report_final', 'load [token]'],
     ['dir ab12cd/ef34gh/ij56kl/mn78op/qr90st/uv12wx', 'dir [token]'],
     ['at /Game/Maps/Level2/Sublevels/Arena_Night_Variant_Two', 'at /Game/Maps/Level2/Sublevels/Arena_Night_Variant_Two'],
     ['from 192.168.1.20 ok', 'from [ip] ok'],

@@ -798,10 +798,16 @@ const SCRUB_RULES = [
     // An address has a digit somewhere, so a scope like Face::Add is kept.
     (match, before, address) => (/\d/.test(address) ? before + '[ip]' : match),
   ],
-  // A long run is a token unless it is a name or a path (contract 7):
-  // a digit-free secret is caught, and a slashed run needs a leading '/' or
-  // a file extension after it to count as a path.
-  [/[A-Za-z0-9+/=_-]{32,}/g, (run, offset, whole) => (keepRun(run, whole.slice(offset + run.length, offset + run.length + 2)) ? run : '[token]')],
+  // A long run is a token unless it is a name or a path (contract 7): a
+  // digit-free secret is caught unless it sits where code names sit, and a
+  // slashed run needs a leading '/' or a file extension and no blob piece.
+  [
+    /[A-Za-z0-9+/=_-]{32,}/g,
+    (run, offset, whole) =>
+      keepRun(run, whole.slice(Math.max(0, offset - 2), offset), whole.slice(offset + run.length, offset + run.length + 2))
+        ? run
+        : '[token]',
+  ],
 ];
 
 /** A thrown error, a rejection or a failed request: never pushed out of the boot hold by a console line. */
@@ -810,19 +816,39 @@ function isPriorityCapture(capture) {
 }
 
 const WORD_PARTS = [/^[a-z0-9]+$/, /^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$/, /^[A-Z0-9]{1,6}$/];
+const ACRONYM = WORD_PARTS[2];
+const TRAILING_NUMBER = /^[^0-9]*[0-9]{0,4}$/;
 
-/** True when every '_' or '-' part is empty or a word part under 32 characters. */
+/**
+ * A word part: lowercase, CamelCase or an acronym, under 32 characters.
+ * Outside an acronym its digits are one run of at most 4 at its end
+ * (slot2, Level2, 2026), so abc123def456 is not a word.
+ */
+function isWordPart(part) {
+  return (
+    part.length < 32 &&
+    WORD_PARTS.some((word) => word.test(part)) &&
+    (ACRONYM.test(part) || TRAILING_NUMBER.test(part))
+  );
+}
+
+/** True when every '_' or '-' part is empty or a word part. */
 function isWords(text) {
-  return text.split(/[_-]/).every((part) => part === '' || (part.length < 32 && WORD_PARTS.some((word) => word.test(part))));
+  return text.split(/[_-]/).every((part) => part === '' || isWordPart(part));
 }
 
 /**
- * True when a long run is kept: a name (no digit, no '/', made of words) or
- * a path (has '/', every piece empty or under 32 and made of words, and it
- * starts with '/' or `after` starts with '.' and a letter or digit).
+ * True when a long run is kept. `before` and `after` are the two characters
+ * on each side. A name (no digit, no '/', made of words) stays only where
+ * code names sit: followed by '(' or ' (', or right after '.' or '::'. A
+ * path has '/', every piece empty or under 32 and made of words, and starts
+ * with '/' or is followed by '.' and a letter or digit.
  */
-function keepRun(run, after) {
-  if (!/[\d/]/.test(run)) return isWords(run);
+function keepRun(run, before, after) {
+  if (!/[\d/]/.test(run)) {
+    const code = after.charAt(0) === '(' || after === ' (' || before.endsWith('.') || before === '::';
+    return code && isWords(run);
+  }
   return (
     run.includes('/') &&
     (run.charCodeAt(0) === 47 || /^\.[A-Za-z0-9]/.test(after)) &&
