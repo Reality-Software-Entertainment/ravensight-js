@@ -782,7 +782,8 @@ function unwrapFn(fn) {
 const SCRUB_RULES = [
   // Anchored at a word boundary or a non-class character, so a long run
   // with no match is walked once, not once per start position.
-  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/?#@]+@/gi, '$1'],
+  // The userinfo runs to the LAST '@' before the path (`user:pa@ss@host`).
+  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/?#]+@/gi, '$1'],
   [/\b([a-z][a-z0-9+.-]{0,30}:\/\/[^\s?#'"<>()]+)[?#][^\s'"<>()]*/gi, '$1'],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, '[token]'],
   [/\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?/g, '[token]'],
@@ -791,8 +792,9 @@ const SCRUB_RULES = [
   // A home folder is the whole segment up to the next slash, quote, <, >,
   // ':' or end of line, spaces included (contract 5): a name can be `Jo Ann`.
   // No word boundary before the drive letter: `1C:\\Users\\ann` is a home too.
-  [/[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]+/gi, '~'],
-  [/\/(?:Users|home)\/[^/\\'"<>:\r\n]+/g, '~'],
+  [/[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]*/gi, '~'],
+  // A home folder name may be empty (`C:\\Users\\/...`), as on the server.
+  [/\/(?:Users|home)\/[^/\\'"<>:\r\n]*/g, '~'],
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[ip]'],
   [
     /(^|[^0-9A-Za-z:.])((?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})?|::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})(?![0-9A-Za-z:])/g,

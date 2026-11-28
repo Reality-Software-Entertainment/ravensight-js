@@ -1053,6 +1053,7 @@ test('scrubText follows the contract rules', () => {
 
 test('scrubText produces every shared contract vector', () => {
   assert.equal(SCRUB_VECTORS.version, 7, 'built to scrub contract version 7');
+  assert.ok(SCRUB_VECTORS.cases.length >= 70, 'the full version 7 set');
   assert.ok(SCRUB_VECTORS.cases.length > 0);
   const failed = SCRUB_VECTORS.cases.filter(({ in: input, out }) => scrubText(input) !== out).map(({ name }) => name);
   assert.deepEqual(failed, []);

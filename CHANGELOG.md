@@ -23,6 +23,9 @@
   * A call is a `(` right after the name or after one space, with no
     combining mark right after the `(`. A path piece has no empty part
     (no doubled, leading or trailing `_` or `-`); a name may.
+* A URL loses its userinfo up to the last `@` before the path
+  (`user:pa@ss@host`), and a home folder name may be empty
+  (`C:\Users\/...` becomes `~/...`), as on the server.
 * A Windows home folder is found after any character, so `1C:\Users\ann`
   becomes `1~`, as on the server.
 * A `console.error` capture is sent with severity `error`, not `warning`, to
