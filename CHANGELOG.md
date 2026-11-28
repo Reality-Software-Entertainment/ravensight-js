@@ -4,21 +4,22 @@
 
 * Scrub contract version 7. A run of 32 or more letters, digits and
   `+ / = _ -` is now `[token]` unless it is a name or a path.
-  * A word part is an acronym of up to 6 capitals or digits, lowercase
-    under 32 characters, or CamelCase of any length. Outside an acronym its
-    digits are one run of at most 4 at its end (`slot2`, `Level2`), so
-    `abc123def456` is not a word.
+  * A word part is lowercase, CamelCase or an acronym of up to 6 capitals
+    or digits, always under 32 characters. Its digits are one run of at most
+    4 at its end (`slot2`, `Level2`, `2026`), and an all-caps part with a
+    digit is at most 3 characters (`UE5`, `X86`), so `abc123def456` and
+    `AB12` are not words.
   * A name has no digit and no `/`, is made of words, and reads as code: it
     is followed by `(` or ` (`, or comes right after `.` or `::`. A
     digit-free secret (mixed case, base64 with `+` or `=`, or words joined
     by `_` or `-`) is caught, quoted or not.
-  * A path has every piece made of words and evidence that it is a path: it
-    starts with `/`, comes right after `.` (a host or file name, so a failed
-    request message keeps its path), or is followed by a short file
-    extension (a dot and 1 to 6 letters or digits that end there).
-    `ab12cd/ef34gh/...` and a path with an opaque id in it are caught.
-  * The cost: a long name with no call or member context and a relative
-    folder with no extension or host become `[token]`.
+  * A path has every piece under 32 characters and made of words, and
+    starts with `/` or is followed by a real file extension (a dot and 1 to
+    6 letters or digits that end there). `ab12cd/ef34gh/...`, a path with an
+    opaque id in it and a path after a host name are caught.
+  * The cost: a long name with no call or member context, any word part of
+    32 or more characters, a request message's path, and a relative folder
+    with no extension become `[token]`. Scrubbing wins on doubt.
 * A `console.error` capture is sent with severity `error`, not `warning`, to
   match the Godot SDK. 4xx requests, failed files and dead clicks stay
   `warning`. Issues already grouped are unchanged; only new events carry the

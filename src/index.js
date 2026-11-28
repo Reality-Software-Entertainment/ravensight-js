@@ -798,9 +798,8 @@ const SCRUB_RULES = [
     // An address has a digit somewhere, so a scope like Face::Add is kept.
     (match, before, address) => (/\d/.test(address) ? before + '[ip]' : match),
   ],
-  // A long run is a token unless it is a name or a path (contract 7): a
-  // digit-free secret is caught unless it sits where code names sit, and a
-  // slashed run needs a leading '/' or a file extension and no blob piece.
+  // A long run is a token unless it is a name or a path (contract 7, the
+  // server's rule 6). Scrubbing wins on doubt: the keep rules only narrow.
   [
     /[A-Za-z0-9+/=_-]{32,}/g,
     (run, offset, whole) =>
@@ -815,24 +814,27 @@ function isPriorityCapture(capture) {
   return capture.severity === 'error' && capture.source !== 'console';
 }
 
-const LOWER_WORD = /^[a-z0-9]+$/;
-const CAMEL_WORD = /^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$/;
-const ACRONYM = /^[A-Z0-9]{1,6}$/;
+const WORD_PARTS = [/^[a-z0-9]+$/, /^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$/, /^[A-Z0-9]{1,6}$/];
+const ACRONYM = WORD_PARTS[2];
 const TRAILING_NUMBER = /^[^0-9]*[0-9]{0,4}$/;
-// A file extension after a path: a dot and 1 to 6 letters or digits that
-// end there, or a dot and '[' (a run already scrubbed).
-const EXTENSION = /^\.(?:[A-Za-z0-9]{1,6}(?![A-Za-z0-9])|\[)/;
+const MAX_WORD = 32;
+// A real extension: 1 to 6 letters or digits, then the end or a character
+// that cannot continue a run, so `.a1b2c3d4e5` and `.gd_<secret>` are not.
+const EXTENSION = /^\.[A-Za-z0-9]{1,6}(?![A-Za-z0-9+/=_-])/;
 
 /**
- * A word part: an acronym of 1 to 6 capitals or digits, or lowercase under
- * 32 characters, or CamelCase of any length. Outside an acronym its digits
- * are one run of at most 4 at its end (slot2, Level2), so abc123def456 is
- * not a word.
+ * A word part: lowercase, CamelCase or an acronym of 1 to 6 capitals or
+ * digits, always under 32 characters. Its digits are one run of at most 4
+ * at its end (slot2, Level2, 2026), and an acronym with both a capital and
+ * a digit is at most 3 characters (UE5, X86), so abc123def456 and AB12 are
+ * not words.
  */
 function isWordPart(part) {
   return (
-    ACRONYM.test(part) ||
-    (((LOWER_WORD.test(part) && part.length < 32) || CAMEL_WORD.test(part)) && TRAILING_NUMBER.test(part))
+    part.length < MAX_WORD &&
+    WORD_PARTS.some((word) => word.test(part)) &&
+    TRAILING_NUMBER.test(part) &&
+    !(ACRONYM.test(part) && /[A-Z]/.test(part) && /\d/.test(part) && part.length > 3)
   );
 }
 
@@ -843,22 +845,20 @@ function isWords(text) {
 
 /**
  * True when a long run is kept. `before` is the two characters before the
- * run, `after` the eight after it. A name (no digit, no '/', made of words) stays only where
- * code names sit: followed by '(' or ' (', or right after '.' or '::'. A
- * path has '/', every piece made of words, and evidence: it starts with
- * '/', comes right after '.' (a host or file name), or is followed by a
- * dot and 1 to 6 letters or digits that end there (an extension) or by '.['
- * (a run already scrubbed).
+ * run, `after` the eight after it. A name (no digit, no '/', made of words)
+ * stays only where code names sit: followed by '(' or ' (', or right after
+ * '.' or '::'. A path has '/', every piece empty or under 32 and made of
+ * words, and starts with '/' or is followed by a real file extension.
  */
 function keepRun(run, before, after) {
   if (!/[\d/]/.test(run)) {
-    const code = after.charAt(0) === '(' || after.startsWith(' (') || before.endsWith('.') || before === '::';
-    return code && isWords(run);
+    const code = after.startsWith('(') || after.startsWith(' (') || before.endsWith('.') || before === '::';
+    if (code && isWords(run)) return true;
   }
   return (
     run.includes('/') &&
-    (run.charCodeAt(0) === 47 || before.endsWith('.') || EXTENSION.test(after)) &&
-    run.split('/').every(isWords)
+    (run.startsWith('/') || EXTENSION.test(after)) &&
+    run.split('/').every((piece) => piece === '' || (piece.length < MAX_WORD && isWords(piece)))
   );
 }
 

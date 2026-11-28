@@ -1018,8 +1018,13 @@ test('scrubText follows the contract rules', () => {
     // name made of shorter words stays only where code names sit (a call,
     // or after '.' or '::'); with no such context it is a token.
     ['camel ThisIsAVeryLongFunctionNameWithoutDigits() goes', 'camel [token]() goes'],
-    ['at Menu.OnPointerClickHandlerImplementationForTheMenu() stays', 'at Menu.OnPointerClickHandlerImplementationForTheMenu() stays'],
-    ['POST api.example.com/v1/leaderboards/weekly/global 500', 'POST api.example.com/v1/leaderboards/weekly/global 500'],
+    // Every word part is under 32, CamelCase included, even in a call.
+    ['at Menu.OnPointerClickHandlerImplementationForTheMenu() goes', 'at Menu.[token]() goes'],
+    // A preceding '.' is not path evidence: only a leading '/' or a real extension.
+    ['POST api.example.com/v1/leaderboards/weekly/global 500', 'POST api.example.[token] 500'],
+    ['at UE5/Plugins/Inventory/Source/Slots/Arena.cpp:3', 'at UE5/Plugins/Inventory/Source/Slots/Arena.cpp:3'],
+    ['at AB12/Plugins/Inventory/Source/Slots/Arena.cpp:3', 'at [token].cpp:3'],
+    ['at addons/inventory/ui/slots/controller.gd_x now', 'at [token].gd_x now'],
     ['at addons/inventory/ui/slots/controller.gd:3', 'at addons/inventory/ui/slots/controller.gd:3'],
     ['at addons/inventory/ui/slots/controller.abcdefg now', 'at [token].abcdefg now'],
     ['at Menu.ThisIsVeryLong_FunctionNameWithoutDigits stays', 'at Menu.ThisIsVeryLong_FunctionNameWithoutDigits stays'],
