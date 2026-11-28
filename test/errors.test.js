@@ -1025,6 +1025,10 @@ test('scrubText follows the contract rules', () => {
     ['at UE5/Plugins/Inventory/Source/Slots/Arena.cpp:3', 'at UE5/Plugins/Inventory/Source/Slots/Arena.cpp:3'],
     ['at AB12/Plugins/Inventory/Source/Slots/Arena.cpp:3', 'at [token].cpp:3'],
     ['at addons/inventory/ui/slots/controller.gd_x now', 'at [token].gd_x now'],
+    // A combining mark right after the '(' fails closed; any other character keeps the call.
+    ['at Inventory_Slot_Long_Handler_ForTheMenu(\uFE20x)', 'at [token](\uFE20x)'],
+    ['at Inventory_Slot_Long_Handler_ForTheMenu (\u1DC0x)', 'at [token] (\u1DC0x)'],
+    ['at Inventory_Slot_Long_Handler_ForTheMenu(\u00E9x)', 'at Inventory_Slot_Long_Handler_ForTheMenu(\u00E9x)'],
     ['at addons/inventory/ui/slots/controller.gd:3', 'at addons/inventory/ui/slots/controller.gd:3'],
     ['at addons/inventory/ui/slots/controller.abcdefg now', 'at [token].abcdefg now'],
     ['at Menu.ThisIsVeryLong_FunctionNameWithoutDigits stays', 'at Menu.ThisIsVeryLong_FunctionNameWithoutDigits stays'],

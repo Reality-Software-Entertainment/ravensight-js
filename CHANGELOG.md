@@ -20,6 +20,11 @@
   * The cost: a long name with no call or member context, any word part of
     32 or more characters, a request message's path, and a relative folder
     with no extension become `[token]`. Scrubbing wins on doubt.
+  * A call is a `(` right after the name or after one space, with no
+    combining mark right after the `(`. A path piece has no empty part
+    (no doubled, leading or trailing `_` or `-`); a name may.
+* A Windows home folder is found after any character, so `1C:\Users\ann`
+  becomes `1~`, as on the server.
 * A `console.error` capture is sent with severity `error`, not `warning`, to
   match the Godot SDK. 4xx requests, failed files and dead clicks stay
   `warning`. Issues already grouped are unchanged; only new events carry the

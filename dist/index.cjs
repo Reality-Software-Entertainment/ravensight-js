@@ -790,7 +790,8 @@ const SCRUB_RULES = [
   [/(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, '$1[email]'],
   // A home folder is the whole segment up to the next slash, quote, <, >,
   // ':' or end of line, spaces included (contract 5): a name can be `Jo Ann`.
-  [/\b[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]+/gi, '~'],
+  // No word boundary before the drive letter: `1C:\\Users\\ann` is a home too.
+  [/[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]+/gi, '~'],
   [/\/(?:Users|home)\/[^/\\'"<>:\r\n]+/g, '~'],
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[ip]'],
   [
@@ -838,9 +839,22 @@ function isWordPart(part) {
   );
 }
 
-/** True when every '_' or '-' part is empty or a word part. */
+/** True when every '_' or '-' part is empty or a word part (a name). */
 function isWords(text) {
   return text.split(/[_-]/).every((part) => part === '' || isWordPart(part));
+}
+
+/** A path piece: every '_' or '-' part is a word part, none empty, as in v6. */
+function isPathWords(text) {
+  return text.split(/[_-]/).every(isWordPart);
+}
+
+// A combining mark right after the '(' fails closed: it is not a call.
+const COMBINING_MARK = /^[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/;
+
+/** True when `after` has a '(' at `at` with no combining mark right after it. */
+function callAt(after, at) {
+  return after.charAt(at) === '(' && !COMBINING_MARK.test(after.slice(at + 1));
 }
 
 /**
@@ -852,13 +866,13 @@ function isWords(text) {
  */
 function keepRun(run, before, after) {
   if (!/[\d/]/.test(run)) {
-    const code = after.startsWith('(') || after.startsWith(' (') || before.endsWith('.') || before === '::';
+    const code = callAt(after, 0) || (after.charAt(0) === ' ' && callAt(after, 1)) || before.endsWith('.') || before === '::';
     if (code && isWords(run)) return true;
   }
   return (
     run.includes('/') &&
     (run.startsWith('/') || EXTENSION.test(after)) &&
-    run.split('/').every((piece) => piece === '' || (piece.length < MAX_WORD && isWords(piece)))
+    run.split('/').every((piece) => piece === '' || (piece.length < MAX_WORD && isPathWords(piece)))
   );
 }
 
