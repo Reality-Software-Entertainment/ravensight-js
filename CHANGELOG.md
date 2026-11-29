@@ -6,7 +6,7 @@
   positions for Level heatmaps. `getPosition()` returns `{ x, y, level }` or
   `null`. The SDK samples at the interval the game's settings give
   (`positionSampling.intervalSeconds` on the settings and session answers:
-  1, 2, 5, 10, 30 or 60 seconds; absent or anything else is off) and sends
+  2, 5, 10, 30 or 60 seconds; absent, 1 or anything else is off) and sends
   each sample as one `rs_position` event with `rs_kind: 'position'`, `rs_x`,
   `rs_y` and `level`. At most 3,600 samples a session, never faster than one
   a second, nothing while inactive or while a page is hidden. A getter that

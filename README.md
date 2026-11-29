@@ -377,7 +377,7 @@ ravensight.samplePositions(() =>
 ```
 
 Nothing is sent until the studio turns sampling on in the game's settings
-and picks how often (every 1, 2, 5, 10, 30 or 60 seconds). The SDK reads the
+and picks how often (every 2, 5, 10, 30 or 60 seconds). The SDK reads the
 interval from the server when it starts and when it opens a session, so a
 change reaches builds already shipped, and turning it off stops the samples.
 `rs.stopSamplingPositions()` stops it from the game's side.

@@ -41,7 +41,7 @@ const here = () => ({ x: 10.5, y: -2, level: 'cave_2' });
 
 test('position is a known rs_kind and the intervals are the contract set', () => {
   assert.ok(RS_KINDS.includes('position'));
-  assert.deepEqual([...POSITION_SAMPLE_SECONDS], [1, 2, 5, 10, 30, 60]);
+  assert.deepEqual([...POSITION_SAMPLE_SECONDS], [2, 5, 10, 30, 60]);
   assert.equal(MAX_POSITION_SAMPLES, 3600);
 });
 
@@ -85,13 +85,13 @@ test('a session answer changes the interval: a new value restarts, absent stops'
   rs.samplePositions(here);
   const first = rs._positionTimer;
   assert.equal(rs._positionTimerSeconds, 10);
-  server.state.positionSampling = { intervalSeconds: 1 };
+  server.state.positionSampling = { intervalSeconds: 2 };
   server.expireSession();
   rs.track('opened');
   await rs.flush();
-  assert.equal(rs.positionSampling.intervalSeconds, 1);
+  assert.equal(rs.positionSampling.intervalSeconds, 2);
   assert.notEqual(rs._positionTimer, first);
-  assert.equal(rs._positionTimerSeconds, 1);
+  assert.equal(rs._positionTimerSeconds, 2);
   server.state.positionSampling = undefined;
   await rs._checkSettings();
   assert.equal(rs.positionSampling.intervalSeconds, 0);
@@ -99,7 +99,7 @@ test('a session answer changes the interval: a new value restarts, absent stops'
 });
 
 test('an interval outside the set is off', async (t) => {
-  for (const intervalSeconds of [0, 3, 0.5, -1, 120, '5', null, Infinity]) {
+  for (const intervalSeconds of [0, 1, 3, 0.5, -1, 120, '5', null, Infinity]) {
     const { rs } = await started(t, { positionSampling: { intervalSeconds } });
     assert.equal(rs.positionSampling.intervalSeconds, 0, String(intervalSeconds));
     rs.samplePositions(here);
@@ -110,7 +110,7 @@ test('an interval outside the set is off', async (t) => {
 });
 
 test('at most 3,600 samples a session, counted again when a new session opens', async (t) => {
-  const { server, rs } = await started(t, { positionSampling: { intervalSeconds: 1 } });
+  const { server, rs } = await started(t, { positionSampling: { intervalSeconds: 2 } });
   rs.samplePositions(here);
   rs.track('opened');
   await rs.flush();

@@ -29,7 +29,7 @@ export type RsKind =
   | 'purchase' | 'resource' | 'progression' | 'error' | 'health' | 'ad' | 'attribution' | 'position';
 /** The values the reserved rs_kind property accepts, frozen. Keys starting with rs_ are reserved. */
 export declare const RS_KINDS: readonly RsKind[];
-/** The sampling intervals, in seconds, a game's settings may give: 1, 2, 5, 10, 30 or 60. Anything else is off. */
+/** The sampling intervals, in seconds, a game's settings may give: 2, 5, 10, 30 or 60. Anything else is off. */
 export declare const POSITION_SAMPLE_SECONDS: readonly number[];
 /** The most position samples one session sends: 3600. */
 export declare const MAX_POSITION_SAMPLES: number;

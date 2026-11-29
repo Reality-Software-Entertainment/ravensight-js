@@ -27,7 +27,7 @@ const RS_KINDS = Object.freeze([
 ]);
 
 /** The sampling intervals, in seconds, a game's settings may give. Anything else is off. */
-const POSITION_SAMPLE_SECONDS = Object.freeze([1, 2, 5, 10, 30, 60]);
+const POSITION_SAMPLE_SECONDS = Object.freeze([2, 5, 10, 30, 60]);
 /** The most position samples one session sends. */
 const MAX_POSITION_SAMPLES = 3600;
 
