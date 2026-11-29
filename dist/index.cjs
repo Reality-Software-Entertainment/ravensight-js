@@ -797,26 +797,30 @@ function isUrlWordChar(c) {
   return isSchemeChar(c) || c === 95 || (c >= 0x80 && !isWideSpace(c));
 }
 
-// An email starts where the character before it cannot be part of one (the
-// captured `$1`). After each match another address may start right where it
-// ended (`a@b.com_c@d.com`, `a@b.com+c@d.com`), tried in place (contract 8).
-const EMAIL_FIND = /(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// Contract 8: an address glued right after an `[email]` (`a@b.com_c@d.com`
+// is `[email]_c@d.com` after the email rule) becomes `[email]` too, as many
+// times in a row as one is found. A pass after the long runs, so it never
+// takes text an earlier rule would have scrubbed differently; it starts only
+// at an `[email]`, so it is linear.
 const EMAIL_AT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/y;
 
-function replaceEmails(text) {
+function replaceGluedEmails(text) {
   let out = '';
   let copied = 0;
-  EMAIL_FIND.lastIndex = 0;
-  for (let found = EMAIL_FIND.exec(text); found; found = EMAIL_FIND.exec(text)) {
-    out += text.slice(copied, found.index + found[1].length) + '[email]';
-    let end = found.index + found[0].length;
+  for (let at = text.indexOf('[email]'); at !== -1; at = text.indexOf('[email]', at)) {
+    let end = at + 7;
+    let glued = '';
     for (;;) {
       EMAIL_AT.lastIndex = end;
       if (!EMAIL_AT.exec(text)) break;
-      out += '[email]';
+      glued += '[email]';
       end = EMAIL_AT.lastIndex;
     }
-    copied = EMAIL_FIND.lastIndex = end;
+    if (glued) {
+      out += text.slice(copied, at) + '[email]' + glued;
+      copied = end;
+    }
+    at = end;
   }
   return copied === 0 ? text : out + text.slice(copied);
 }
@@ -922,7 +926,7 @@ const SCRUB_RULES = [
   [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, '[token]'],
   [replaceJwts],
   [/\bgt_[A-Za-z0-9_]+/g, '[token]'],
-  [replaceEmails],
+  [/(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '$1[email]'],
   // A home folder is the whole segment up to the next slash, quote, <, >,
   // ':' or end of line, spaces included (contract 5): a name can be `Jo Ann`.
   // No word boundary before the drive letter: `1C:\\Users\\ann` is a home too.
@@ -945,6 +949,7 @@ const SCRUB_RULES = [
         ? run
         : '[token]',
   ],
+  [replaceGluedEmails],
   // Contract 8: a short form that ends in an IPv4 address (`::ffff:1.2.3.4`,
   // already `::ffff:[ip]` here) is one address. After the long runs, so it
   // never starts inside a run and leaves a secret's head behind.
