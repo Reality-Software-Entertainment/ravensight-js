@@ -154,6 +154,16 @@ export declare const ERROR_CAPS: Readonly<{
 /** The on-device scrub applied to every automatic capture: emails, tokens, keys, addresses, home paths, URL queries. */
 export declare function scrubText(value: unknown): string;
 
+/** Upload host check, version 1: the hosts a screenshot upload may go to. */
+export declare const UPLOAD_ALLOWED_HOSTS: readonly string[];
+/** SHA-256 (lower-case hex) of each storage host accepted until Ravensight's own file host is switched on. */
+export declare const UPLOAD_LEGACY_HOST_SHA256: readonly string[];
+/**
+ * Upload host check, version 1. Pure and synchronous; opens no connection.
+ * True only when `url` is an exact `https://` address on an allowed host.
+ */
+export declare function isAllowedUploadUrl(url: unknown, allowedHosts?: readonly string[], legacyHostSha256?: readonly string[]): boolean;
+
 /** Fields shared by every typed helper. Reserved rs_ keys win over `data`. */
 export interface TypedEventBase {
   /** Overrides the default event name. */

@@ -160,6 +160,43 @@ function hmacSha256Hex(secret, message) {
   return Array.from(sha256(second), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Upload host check, version 1: Ravensight's own file host. */
+export const UPLOAD_ALLOWED_HOSTS = Object.freeze(['files.ravensight.io']);
+
+/**
+ * Lower-case hex SHA-256 of each storage host the API signs for today, kept
+ * until our own files host is switched on; see the platform's files domain
+ * plan. Listed by digest so this public source names no host.
+ */
+export const UPLOAD_LEGACY_HOST_SHA256 = Object.freeze([
+  '122a74a5f5c4b2117d5164b9ee95b65acdcf84a07cd7f61f9c7866e77dce5d3b',
+  '06c38eaa529f42579c9f1c736ab9dedcb576ed537a927fc107ba49db7ba6e5b6',
+  'd6659f726f4a58691c4004f477056bc8ea49bbc3a2e5215b7fea69cb0224a649',
+]);
+
+/**
+ * Upload host check, version 1 (the shared contract every Ravensight client
+ * implements). Pure and synchronous: it opens no connection. True only for an
+ * address of 1 to 8192 printable ASCII characters with no `@`, `\` or `#`,
+ * starting with exactly `https://`, whose host (up to the first `/` or the
+ * end) is only letters, digits, `.` and `-`, and, lower-cased, is exactly one
+ * of `allowedHosts` or has its SHA-256 in `legacyHostSha256`.
+ */
+export function isAllowedUploadUrl(url, allowedHosts = UPLOAD_ALLOWED_HOSTS, legacyHostSha256 = UPLOAD_LEGACY_HOST_SHA256) {
+  if (typeof url !== 'string' || url.length < 1 || url.length > 8192) return false;
+  if (!/^[\x21-\x7e]+$/.test(url)) return false;
+  if (/[@\\#]/.test(url)) return false;
+  if (!url.startsWith('https://')) return false;
+  const rest = url.slice(8);
+  const slash = rest.indexOf('/');
+  const host = slash < 0 ? rest : rest.slice(0, slash);
+  if (!/^[A-Za-z0-9.-]+$/.test(host)) return false;
+  const h = host.toLowerCase();
+  if (allowedHosts.includes(h)) return true;
+  const digest = Array.from(sha256(utf8Bytes(h)), (b) => b.toString(16).padStart(2, '0')).join('');
+  return legacyHostSha256.includes(digest);
+}
+
 /**
  * The request signature for a signing session (contract section 7.3):
  * `v1=` and the lowercase hex HMAC-SHA256 of `"v1:" + timestamp + ":" + body`,
@@ -3128,6 +3165,9 @@ export class Ravensight {
     if (!state.image || current.status !== 'pending') return current;
     if (!state.uploaded) {
       const grant = await this._reportRequest(state, 'POST', `/reports/${encodeURIComponent(state.id)}/upload`, {});
+      // Upload host check, version 1, before any connection is opened. A
+      // refused address sends nothing. The signed address is never logged.
+      if (!isAllowedUploadUrl(grant?.url)) throw new RavensightError('Invalid upload URL.', 'invalid_upload');
       let url;
       try { url = new URL(grant.url); } catch (_) { throw new RavensightError('Invalid upload URL.', 'invalid_upload'); }
       if (url.protocol !== 'https:' || url.username || url.password || !grant.fields || typeof grant.fields !== 'object') throw new RavensightError('Invalid upload authorization.', 'invalid_upload');
@@ -3137,6 +3177,7 @@ export class Ravensight {
       this._reportState(state.report);
       let response;
       sdkUploadUrls.add(url.href);
+      // redirect: 'error' never follows a redirect; a 3xx is a failed upload.
       try { response = await this._fetch(url.href, { method: 'POST', body: form, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(30000) }); }
       catch (_) { throw new RavensightError('Screenshot upload failed. Retry the same prepared report.', 'upload_failed'); }
       finally { sdkUploadUrls.delete(url.href); }

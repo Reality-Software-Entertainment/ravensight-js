@@ -25,6 +25,17 @@
   * Every rule runs in time linear in its input. A URL rule that could
     rescan a long line from every position is gone; the tests now scrub 51
     adversarial 100,000 character lines, each within 3 seconds.
+## Unreleased
+
+* Screenshot uploads only go to Ravensight's own file host (or today's
+  storage host until the switch), and are refused before sending otherwise.
+  The address must start with `https://`, name the host exactly (no port, no
+  user name, no look-alike letters) and hold only plain printable characters.
+  A refused address sends nothing and fails with `invalid_upload`. Uploads
+  never follow a redirect: a redirect is a failed upload (`upload_failed`).
+* New exports: `isAllowedUploadUrl(url)`, the same check as a pure function,
+  and its built-in lists `UPLOAD_ALLOWED_HOSTS` and
+  `UPLOAD_LEGACY_HOST_SHA256`.
 
 ## 0.12.2 - 2026-11-28
 
