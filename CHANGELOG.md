@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.12.3 - 2026-11-29
+
+* Scrub contract version 8.
+  * A URL is found wherever its scheme starts: the scheme is the whole word
+    before `://`, so `1.https://...`, `9https://...`, `x_https://...` and a
+    scheme joined to letters outside ASCII lose their query too.
+  * A URL's query and fragment no longer stop at `(` or `)`.
+  * An IPv6 address ending in an IPv4 address (`::ffff:1.2.3.4`,
+    `::1.2.3.4`) becomes one `[ip]`; short forms such as `::1` and
+    `fe80::1` were already scrubbed.
+  * `Bearer`, JWT-shaped strings and `gt_` keys use the server's exact
+    patterns.
+  * Every rule runs in time linear in its input. A URL rule that could
+    rescan a long line from every position is gone; the tests now scrub 35
+    adversarial 100,000 character lines, each within 3 seconds.
+
 ## 0.12.2 - 2026-11-28
 
 * Scrub contract version 7. A run of 32 or more letters, digits and

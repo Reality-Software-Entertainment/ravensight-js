@@ -7,7 +7,7 @@
  * Docs: https://ravensight.io/docs/
  */
 
-export const VERSION = '0.12.2';
+export const VERSION = '0.12.3';
 
 export const DEFAULT_API_URL = 'https://api.ravensight.io/api/v1';
 
@@ -778,17 +778,29 @@ function unwrapFn(fn) {
  * `gt_` keys become [token]; emails become [email]; home directories become
  * ~; IPv4 and IPv6 addresses become [ip]; a run of 32 or more base64 or hex
  * characters becomes [token] unless it is a name or a path (contract 7).
+ * Contract 8: the URL scheme boundary, the query through parentheses, IPv6
+ * short forms, and every rule linear in its input.
  */
 const SCRUB_RULES = [
-  // Anchored at a word boundary or a non-class character, so a long run
-  // with no match is walked once, not once per start position.
-  // The userinfo runs to the LAST '@' before the path (`user:pa@ss@host`).
-  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/?#]+@/gi, '$1'],
-  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/[^\s?#'"<>()]+)[?#][^\s'"<>()]*/gi, '$1'],
-  [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, '[token]'],
-  [/\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?/g, '[token]'],
+  // No lookbehind anywhere (older browsers refuse to parse one): a rule that
+  // starts with a repeated class captures the one character before the run
+  // instead, so a match is tried only where a run starts and a long run with
+  // no match is walked once. Every rule is linear (contract 8).
+  // A URL (contract 8): the scheme is the whole word before '://', from a
+  // word boundary where ASCII letters, digits, '_', '+', '.', '-' and every
+  // character outside ASCII are word characters, so `1.https://` and
+  // `éhttps://` are URLs too. It loses any user:password@ (up to the LAST
+  // '@' before the path), its query and its fragment; a '(' or ')' does not
+  // end the query.
+  [
+    /(^|[^A-Za-z0-9_+.\-\u0080-\uFFFF])([A-Za-z0-9_+.\-\u0080-\uFFFF]+:\/\/)(?:[^\s/?#'"<>]*@)?([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?/g,
+    '$1$2$3',
+  ],
+  // Every other boundary is an ASCII word boundary, as on the server.
+  [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, '[token]'],
+  [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, '[token]'],
   [/\bgt_[A-Za-z0-9_]+/g, '[token]'],
-  [/(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, '$1[email]'],
+  [/(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '$1[email]'],
   // A home folder is the whole segment up to the next slash, quote, <, >,
   // ':' or end of line, spaces included (contract 5): a name can be `Jo Ann`.
   // No word boundary before the drive letter: `1C:\\Users\\ann` is a home too.
@@ -796,10 +808,13 @@ const SCRUB_RULES = [
   // A home folder name may be empty (`C:\\Users\\/...`), as on the server.
   [/\/(?:Users|home)\/[^/\\'"<>:\r\n]*/g, '~'],
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[ip]'],
+  [/\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b/gi, '[ip]'],
+  // A short form (contract 8: `::1`, `fe80::1`) and one that ends in an IPv4
+  // address (`::ffff:1.2.3.4`, already `::ffff:[ip]` here) is one address.
+  // It needs a digit, so a scope like Face::Add is kept.
   [
-    /(^|[^0-9A-Za-z:.])((?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})?|::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})(?![0-9A-Za-z:])/g,
-    // An address has a digit somewhere, so a scope like Face::Add is kept.
-    (match, before, address) => (/\d/.test(address) ? before + '[ip]' : match),
+    /(?:\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}\b)?(?::?\[ip\])?/gi,
+    (match) => (/\d/.test(match) || match.endsWith('[ip]') ? '[ip]' : match),
   ],
   // A long run is a token unless it is a name or a path (contract 7, the
   // server's rule 6). Scrubbing wins on doubt: the keep rules only narrow.
@@ -886,8 +901,8 @@ export function scrubText(value) {
 
 /** Scrub, then cut to `max` characters. */
 /**
- * Cut to 4 times `max`, scrub, then cut to `max`. Some scrub rules are
- * quadratic in their input, so they never see more than a bounded string.
+ * Cut to 4 times `max`, scrub, then cut to `max`, so a huge line never costs
+ * more than a bounded scrub (every rule is linear since contract 8).
  */
 function cleanText(value, max) {
   return cutText(scrubText(preCut(value, max * 4)), max);

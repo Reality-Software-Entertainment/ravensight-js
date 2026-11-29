@@ -1044,7 +1044,8 @@ test('scrubText follows the contract rules', () => {
     ['at /home/alice/srv/x.js', 'at ~/srv/x.js'],
     ['C:\\Users\\Bob\\AppData\\game.exe', '~\\AppData\\game.exe'],
     ['GET https://api.example.com/a/b?token=1&u=me@x.io#frag done', 'GET https://api.example.com/a/b done'],
-    ['at (https://cdn.example.com/app.js?v=9:10:5)', 'at (https://cdn.example.com/app.js)'],
+    // Contract 8: the query runs through ')', as on the server.
+    ['at (https://cdn.example.com/app.js?v=9:10:5)', 'at (https://cdn.example.com/app.js'],
     ['plain text stays', 'plain text stays'],
   ];
   for (const [input, expected] of cases) assert.equal(scrubText(input), expected, input);
@@ -1052,14 +1053,26 @@ test('scrubText follows the contract rules', () => {
 });
 
 test('scrubText produces every shared contract vector', () => {
-  assert.equal(SCRUB_VECTORS.version, 7, 'built to scrub contract version 7');
-  assert.ok(SCRUB_VECTORS.cases.length >= 70, 'the full version 7 set');
+  assert.equal(SCRUB_VECTORS.version, 8, 'built to scrub contract version 8');
+  assert.ok(SCRUB_VECTORS.cases.length >= 95, 'the full version 8 set');
   assert.ok(SCRUB_VECTORS.cases.length > 0);
   const failed = SCRUB_VECTORS.cases.filter(({ in: input, out }) => scrubText(input) !== out).map(({ name }) => name);
   assert.deepEqual(failed, []);
   for (const { name, in: input, out } of SCRUB_VECTORS.cases) assert.equal(scrubText(input), out, name);
   for (const { name, in: input } of SCRUB_VECTORS.cases) {
     assert.equal(scrubText(scrubText(input)), scrubText(input), name + ' (idempotent)');
+  }
+});
+
+test('scrubText scrubs every shared timing case in bounded time (contract 8: linear rules)', () => {
+  const { length, max_ms: maxMs, cases } = SCRUB_VECTORS.timing;
+  assert.ok(cases.length >= 35);
+  for (const { name, prefix, repeat, suffix } of cases) {
+    const input = prefix + repeat.repeat(Math.ceil(length / repeat.length)) + suffix;
+    const started = performance.now();
+    assert.equal(typeof scrubText(input), 'string');
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed < maxMs, name + ' took ' + elapsed.toFixed(0) + ' ms');
   }
 });
 
