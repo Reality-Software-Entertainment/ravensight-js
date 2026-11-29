@@ -786,9 +786,41 @@ function isSchemeChar(c) {
   return isAsciiLetter(c) || (c >= 48 && c <= 57) || c === 43 || c === 46 || c === 45;
 }
 
-/** Contract 8's URL word characters: the scheme characters, '_' and anything outside ASCII. */
+/** Whitespace outside ASCII, as `\s` has it (the server's set). */
+function isWideSpace(c) {
+  return c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 ||
+    c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+}
+
+/** Contract 8's URL word characters: the scheme characters, '_' and anything outside ASCII but whitespace. */
 function isUrlWordChar(c) {
-  return isSchemeChar(c) || c === 95 || c >= 0x80;
+  return isSchemeChar(c) || c === 95 || (c >= 0x80 && !isWideSpace(c));
+}
+
+// A JWT starts at `eyJ` after an ASCII word boundary. Version 7's pattern,
+// tried in place at each start; when it fails, the rest of that
+// [A-Za-z0-9_-] segment is skipped (every later start in it fails the same
+// way), so `-eyJ-eyJ-eyJ...` is linear (contract 8), with the same output.
+const JWT_START = /\beyJ/g;
+const JWT_AT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/y;
+const SEGMENT_REST = /[A-Za-z0-9_-]*/y;
+
+function replaceJwts(text) {
+  let out = '';
+  let copied = 0;
+  JWT_START.lastIndex = 0;
+  for (let found = JWT_START.exec(text); found; found = JWT_START.exec(text)) {
+    JWT_AT.lastIndex = found.index;
+    if (JWT_AT.exec(text)) {
+      out += text.slice(copied, found.index) + '[token]';
+      copied = JWT_START.lastIndex = JWT_AT.lastIndex;
+    } else {
+      SEGMENT_REST.lastIndex = found.index;
+      SEGMENT_REST.exec(text);
+      JWT_START.lastIndex = SEGMENT_REST.lastIndex;
+    }
+  }
+  return copied === 0 ? text : out + text.slice(copied);
 }
 
 /**
@@ -864,7 +896,7 @@ const SCRUB_RULES = [
   [(text) => urlPass(text, isSchemeChar, true, URL_REST, (scheme, m) => scheme + m[1])],
   // Every other boundary is an ASCII word boundary, as on the server.
   [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, '[token]'],
-  [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, '[token]'],
+  [replaceJwts],
   [/\bgt_[A-Za-z0-9_]+/g, '[token]'],
   [/(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '$1[email]'],
   // A home folder is the whole segment up to the next slash, quote, <, >,
@@ -880,9 +912,6 @@ const SCRUB_RULES = [
     /(?:\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}\b)?/gi,
     (match) => (/\d/.test(match) ? '[ip]' : match),
   ],
-  // Contract 8: a short form that ends in an IPv4 address (`::ffff:1.2.3.4`,
-  // already `::ffff:[ip]` here) is one address.
-  [ipv6Mapped],
   // A long run is a token unless it is a name or a path (contract 7, the
   // server's rule 6). Scrubbing wins on doubt: the keep rules only narrow.
   [
@@ -892,6 +921,10 @@ const SCRUB_RULES = [
         ? run
         : '[token]',
   ],
+  // Contract 8: a short form that ends in an IPv4 address (`::ffff:1.2.3.4`,
+  // already `::ffff:[ip]` here) is one address. After the long runs, so it
+  // never starts inside a run and leaves a secret's head behind.
+  [ipv6Mapped],
   // Contract 8's last URL passes, after the long runs, so they only ever
   // remove more than version 7 did. The scheme is the whole word before
   // '://', possibly empty, from a word boundary where ASCII letters,
