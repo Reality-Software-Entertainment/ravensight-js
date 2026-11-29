@@ -7,7 +7,7 @@
  * Docs: https://ravensight.io/docs/
  */
 
-export const VERSION = '0.12.1';
+export const VERSION = '0.12.2';
 
 export const DEFAULT_API_URL = 'https://api.ravensight.io/api/v1';
 
@@ -777,13 +777,13 @@ function unwrapFn(fn) {
  * a URL loses any user:password@, then its query and fragment; bearer tokens, JWT-shaped strings,
  * `gt_` keys become [token]; emails become [email]; home directories become
  * ~; IPv4 and IPv6 addresses become [ip]; a run of 32 or more base64 or hex
- * characters with a digit in it becomes [token], unless it is a path of
- * path words.
+ * characters becomes [token] unless it is a name or a path (contract 7).
  */
 const SCRUB_RULES = [
   // Anchored at a word boundary or a non-class character, so a long run
   // with no match is walked once, not once per start position.
-  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/?#@]+@/gi, '$1'],
+  // The userinfo runs to the LAST '@' before the path (`user:pa@ss@host`).
+  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/?#]+@/gi, '$1'],
   [/\b([a-z][a-z0-9+.-]{0,30}:\/\/[^\s?#'"<>()]+)[?#][^\s'"<>()]*/gi, '$1'],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, '[token]'],
   [/\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?/g, '[token]'],
@@ -791,37 +791,90 @@ const SCRUB_RULES = [
   [/(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, '$1[email]'],
   // A home folder is the whole segment up to the next slash, quote, <, >,
   // ':' or end of line, spaces included (contract 5): a name can be `Jo Ann`.
-  [/\b[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]+/gi, '~'],
-  [/\/(?:Users|home)\/[^/\\'"<>:\r\n]+/g, '~'],
+  // No word boundary before the drive letter: `1C:\\Users\\ann` is a home too.
+  [/[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]*/gi, '~'],
+  // A home folder name may be empty (`C:\\Users\\/...`), as on the server.
+  [/\/(?:Users|home)\/[^/\\'"<>:\r\n]*/g, '~'],
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[ip]'],
   [
     /(^|[^0-9A-Za-z:.])((?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})?|::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})(?![0-9A-Za-z:])/g,
     // An address has a digit somewhere, so a scope like Face::Add is kept.
     (match, before, address) => (/\d/.test(address) ? before + '[ip]' : match),
   ],
-  // A run with no digit is an identifier, not a secret. A run with '/' is
-  // kept only when every piece is a path word, so file paths survive and a
-  // secret with slashes does not.
-  [/[A-Za-z0-9+/=_-]{32,}/g, (run) => (/\d/.test(run) && !isPathRun(run) ? '[token]' : run)],
+  // A long run is a token unless it is a name or a path (contract 7, the
+  // server's rule 6). Scrubbing wins on doubt: the keep rules only narrow.
+  [
+    /[A-Za-z0-9+/=_-]{32,}/g,
+    (run, offset, whole) =>
+      keepRun(run, whole.slice(Math.max(0, offset - 2), offset), whole.slice(offset + run.length, offset + run.length + 8))
+        ? run
+        : '[token]',
+  ],
 ];
 
-const PATH_PARTS = [/^[a-z0-9]+$/, /^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$/, /^[A-Z0-9]{1,6}$/];
+/** A thrown error, a rejection or a failed request: never pushed out of the boot hold by a console line. */
+function isPriorityCapture(capture) {
+  return capture.severity === 'error' && capture.source !== 'console';
+}
+
+const WORD_PARTS = [/^[a-z0-9]+$/, /^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$/, /^[A-Z0-9]{1,6}$/];
+const ACRONYM = WORD_PARTS[2];
+const TRAILING_NUMBER = /^[^0-9]*[0-9]{0,4}$/;
+const MAX_WORD = 32;
+// A real extension: 1 to 6 letters or digits, then the end or a character
+// that cannot continue a run, so `.a1b2c3d4e5` and `.gd_<secret>` are not.
+const EXTENSION = /^\.[A-Za-z0-9]{1,6}(?![A-Za-z0-9+/=_-])/;
 
 /**
- * True when a long run is a path: it has '/' and every piece is empty or a
- * path word under 32 characters. A path word is one or more parts joined by
- * '_' or '-', each part lowercase, CamelCase or an acronym of 1 to 6
- * capitals or digits.
+ * A word part: lowercase, CamelCase or an acronym of 1 to 6 capitals or
+ * digits, always under 32 characters. Its digits are one run of at most 4
+ * at its end (slot2, Level2, 2026), and an acronym with both a capital and
+ * a digit is at most 3 characters (UE5, X86), so abc123def456 and AB12 are
+ * not words.
  */
-function isPathRun(run) {
+function isWordPart(part) {
+  return (
+    part.length < MAX_WORD &&
+    WORD_PARTS.some((word) => word.test(part)) &&
+    TRAILING_NUMBER.test(part) &&
+    !(ACRONYM.test(part) && /[A-Z]/.test(part) && /\d/.test(part) && part.length > 3)
+  );
+}
+
+/** True when every '_' or '-' part is empty or a word part (a name). */
+function isWords(text) {
+  return text.split(/[_-]/).every((part) => part === '' || isWordPart(part));
+}
+
+/** A path piece: every '_' or '-' part is a word part, none empty, as in v6. */
+function isPathWords(text) {
+  return text.split(/[_-]/).every(isWordPart);
+}
+
+// A combining mark right after the '(' fails closed: it is not a call.
+const COMBINING_MARK = /^[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/;
+
+/** True when `after` has a '(' at `at` with no combining mark right after it. */
+function callAt(after, at) {
+  return after.charAt(at) === '(' && !COMBINING_MARK.test(after.slice(at + 1));
+}
+
+/**
+ * True when a long run is kept. `before` is the two characters before the
+ * run, `after` the eight after it. A name (no digit, no '/', made of words)
+ * stays only where code names sit: followed by '(' or ' (', or right after
+ * '.' or '::'. A path has '/', every piece empty or under 32 and made of
+ * words, and starts with '/' or is followed by a real file extension.
+ */
+function keepRun(run, before, after) {
+  if (!/[\d/]/.test(run)) {
+    const code = callAt(after, 0) || (after.charAt(0) === ' ' && callAt(after, 1)) || before.endsWith('.') || before === '::';
+    if (code && isWords(run)) return true;
+  }
   return (
     run.includes('/') &&
-    run.split('/').every(
-      (piece) =>
-        piece === '' ||
-        (piece.length < 32 &&
-          piece.split(/[_-]/).every((part) => part !== '' && PATH_PARTS.some((word) => word.test(part)))),
-    )
+    (run.startsWith('/') || EXTENSION.test(after)) &&
+    run.split('/').every((piece) => piece === '' || (piece.length < MAX_WORD && isPathWords(piece)))
   );
 }
 
@@ -1184,7 +1237,8 @@ function onConsole(level, args) {
     if (level === 'error') {
       client._captureAuto({
         source: 'console',
-        severity: 'warning',
+        // A log line at error level is an error, as in the Godot SDK (contract 7).
+        severity: 'error',
         message: text,
         type: thrown ? errorTypeOf(thrown) : undefined,
         stack: thrown && typeof thrown.stack === 'string' ? thrown.stack : undefined,
@@ -2552,12 +2606,13 @@ export class Ravensight {
     if (!this._errorHooked || !this.isActive) return false;
     if (!this._errorAnswered) {
       // Before the first answer: hold, unscrubbed caps applied later on release.
-      // Warnings (console lines, requests, dead clicks) never push a real
-      // error out: a full hold makes room for an error by dropping the
-      // oldest warning.
+      // Console lines, 4xx requests, failed files and dead clicks never push
+      // a thrown error or a failed request out: a full hold makes room for
+      // one by dropping the oldest of the others. A console line is sent as
+      // severity 'error' but keeps its lower place here.
       const held = this._bootErrors;
       if (held.length >= MAX_BOOT_ERRORS) {
-        const at = capture.severity === 'error' ? held.findIndex((c) => c.severity !== 'error') : -1;
+        const at = isPriorityCapture(capture) ? held.findIndex((c) => !isPriorityCapture(c)) : -1;
         this.stats.errorsCapped += 1;
         if (at < 0) return false;
         held.splice(at, 1);
