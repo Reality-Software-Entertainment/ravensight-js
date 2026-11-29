@@ -15,11 +15,14 @@
   * `Bearer`, JWT-shaped strings and `gt_` keys use the server's exact
     patterns. The JWT rule skips a segment once it fails there, so a line
     like `-eyJ-eyJ-eyJ...` no longer takes quadratic time.
+  * Two email addresses glued together (`a@b.com_c@d.com`,
+    `a@b.com+c@d.com`) both become `[email]`; before, the second kept its
+    name.
   * The IPv4-mapped rule runs after the long-run rule, so it can never
     start inside a secret and leave part of it behind. The last URL passes
     never count a space character as part of a scheme.
   * Every rule runs in time linear in its input. A URL rule that could
-    rescan a long line from every position is gone; the tests now scrub 45
+    rescan a long line from every position is gone; the tests now scrub 50
     adversarial 100,000 character lines, each within 3 seconds.
 
 ## 0.12.2 - 2026-11-28

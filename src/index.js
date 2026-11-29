@@ -797,6 +797,30 @@ function isUrlWordChar(c) {
   return isSchemeChar(c) || c === 95 || (c >= 0x80 && !isWideSpace(c));
 }
 
+// An email starts where the character before it cannot be part of one (the
+// captured `$1`). After each match another address may start right where it
+// ended (`a@b.com_c@d.com`, `a@b.com+c@d.com`), tried in place (contract 8).
+const EMAIL_FIND = /(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const EMAIL_AT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/y;
+
+function replaceEmails(text) {
+  let out = '';
+  let copied = 0;
+  EMAIL_FIND.lastIndex = 0;
+  for (let found = EMAIL_FIND.exec(text); found; found = EMAIL_FIND.exec(text)) {
+    out += text.slice(copied, found.index + found[1].length) + '[email]';
+    let end = found.index + found[0].length;
+    for (;;) {
+      EMAIL_AT.lastIndex = end;
+      if (!EMAIL_AT.exec(text)) break;
+      out += '[email]';
+      end = EMAIL_AT.lastIndex;
+    }
+    copied = EMAIL_FIND.lastIndex = end;
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
+
 // A JWT starts at `eyJ` after an ASCII word boundary. Version 7's pattern,
 // tried in place at each start; when it fails, the rest of that
 // [A-Za-z0-9_-] segment is skipped (every later start in it fails the same
@@ -898,7 +922,7 @@ const SCRUB_RULES = [
   [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, '[token]'],
   [replaceJwts],
   [/\bgt_[A-Za-z0-9_]+/g, '[token]'],
-  [/(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '$1[email]'],
+  [replaceEmails],
   // A home folder is the whole segment up to the next slash, quote, <, >,
   // ':' or end of line, spaces included (contract 5): a name can be `Jo Ann`.
   // No word boundary before the drive letter: `1C:\\Users\\ann` is a home too.

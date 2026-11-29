@@ -1054,19 +1054,20 @@ test('scrubText follows the contract rules', () => {
 
 test('scrubText produces every shared contract vector', () => {
   assert.equal(SCRUB_VECTORS.version, 8, 'built to scrub contract version 8');
-  assert.ok(SCRUB_VECTORS.cases.length >= 110, 'the full version 8 set');
+  assert.equal(SCRUB_VECTORS.cases.length, 128, 'the full version 8 set');
   assert.ok(SCRUB_VECTORS.cases.length > 0);
   const failed = SCRUB_VECTORS.cases.filter(({ in: input, out }) => scrubText(input) !== out).map(({ name }) => name);
   assert.deepEqual(failed, []);
   for (const { name, in: input, out } of SCRUB_VECTORS.cases) assert.equal(scrubText(input), out, name);
-  for (const { name, in: input } of SCRUB_VECTORS.cases) {
+  for (const { name, in: input, out } of SCRUB_VECTORS.cases) {
     assert.equal(scrubText(scrubText(input)), scrubText(input), name + ' (idempotent)');
+    assert.equal(scrubText(out), out, name + ' (out is stable)');
   }
 });
 
 test('scrubText scrubs every shared timing case in bounded time (contract 8: linear rules)', () => {
   const { length, max_ms: maxMs, cases } = SCRUB_VECTORS.timing;
-  assert.ok(cases.length >= 45);
+  assert.equal(cases.length, 50);
   for (const { name, prefix, repeat, suffix } of cases) {
     const input = prefix + repeat.repeat(Math.ceil(length / repeat.length)) + suffix;
     const started = performance.now();
