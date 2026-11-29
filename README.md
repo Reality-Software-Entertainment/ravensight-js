@@ -627,11 +627,13 @@ and `await rs.flush()` in its own handler.
 
 Before anything is queued, the message, stack and trail are scrubbed on the
 device: emails become `[email]`, bearer tokens, JWTs, `gt_` keys and long
-token-like runs become `[token]`, IP addresses become `[ip]`, home folders
+token-like runs become `[token]`, IP addresses become `[ip]` (IPv6 short
+forms such as `::1` and `::ffff:1.2.3.4` included), home folders
 (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`,
 `C:\Documents and Settings\<name>`, the whole name, spaces included) become
 `~`, and a URL
-loses any `user:password@`, its query and its fragment. Long text is cut
+loses any `user:password@`, its query and its fragment, even when it is
+joined to the word before it. Long text is cut
 before it is scrubbed, so a huge log line costs little. The server scrubs
 again. Messages are cut to
 200 characters and stacks to 2,000. Text you send yourself with

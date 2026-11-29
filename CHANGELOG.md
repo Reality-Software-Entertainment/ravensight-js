@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.12.3 - 2026-11-29
+
+* Scrub contract version 8.
+  * A URL's query and fragment no longer stop at `(` or `)`.
+  * After every other rule, a last pass finds a URL wherever its scheme
+    starts: the scheme is the whole word before `://`, so `1.https://...`,
+    `9https://...`, `x_https://...`, a scheme joined to letters outside
+    ASCII and a URL inside another URL's path lose their query and any
+    `user:password@` too. It only ever removes more than before.
+  * An IPv6 address ending in an IPv4 address (`::ffff:1.2.3.4`,
+    `::1.2.3.4`) becomes one `[ip]`; short forms such as `::1` and
+    `fe80::1` were already scrubbed.
+  * `Bearer`, JWT-shaped strings and `gt_` keys use the server's exact
+    patterns. The JWT rule skips a segment once it fails there, so a line
+    like `-eyJ-eyJ-eyJ...` no longer takes quadratic time.
+  * An email address glued right after a scrubbed one (`a@b.com_c@d.com`,
+    `a@b.com+c@d.com`) becomes `[email]` too; before, the second kept its
+    name. This runs after the other token rules, so it never keeps text
+    they scrub.
+  * The IPv4-mapped rule runs after the long-run rule, so it can never
+    start inside a secret and leave part of it behind. The last URL passes
+    never count a space character as part of a scheme.
+  * Every rule runs in time linear in its input. A URL rule that could
+    rescan a long line from every position is gone; the tests now scrub 51
+    adversarial 100,000 character lines, each within 3 seconds.
+
 ## 0.12.2 - 2026-11-28
 
 * Scrub contract version 7. A run of 32 or more letters, digits and
