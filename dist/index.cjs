@@ -772,30 +772,96 @@ function unwrapFn(fn) {
   return typeof fn === 'function' && typeof fn[WRAPPED] === 'function' ? fn[WRAPPED] : fn;
 }
 
+// The parts of a URL after `://`, matched in place (sticky).
+const URL_REST = /(?:[^\s/?#'"<>]*@)?([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?/y;
+const USERINFO_REST = /[^\s/?#'"<>]*@/y;
+const QUERY_REST = /([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?/y;
+
+function isAsciiLetter(c) {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+/** Version 7's scheme characters: ASCII letters, digits, '+', '.', '-'. */
+function isSchemeChar(c) {
+  return isAsciiLetter(c) || (c >= 48 && c <= 57) || c === 43 || c === 46 || c === 45;
+}
+
+/** Contract 8's URL word characters: the scheme characters, '_' and anything outside ASCII. */
+function isUrlWordChar(c) {
+  return isSchemeChar(c) || c === 95 || c >= 0x80;
+}
+
+/**
+ * One URL rule. For each `://`, the scheme is the run of `isWord`
+ * characters before it, and it counts only when the character before the
+ * run is not one (the server's lookbehind; it may sit inside an earlier
+ * match). `needLetter`: the scheme is not empty and starts with a letter.
+ * `rest` is matched right after `://`; `build` gives the replacement.
+ */
+function urlPass(text, isWord, needLetter, rest, build) {
+  let out = '';
+  let copied = 0;
+  let end = 0;
+  let from = 0;
+  let at;
+  while ((at = text.indexOf('://', from)) !== -1) {
+    from = at + 1;
+    let start = at;
+    while (start > end && isWord(text.charCodeAt(start - 1))) start--;
+    if (start > 0 && isWord(text.charCodeAt(start - 1))) continue;
+    if (needLetter && (start === at || !isAsciiLetter(text.charCodeAt(start)))) continue;
+    rest.lastIndex = at + 3;
+    const m = rest.exec(text);
+    if (!m) continue;
+    out += text.slice(copied, start) + build(text.slice(start, at + 3), m);
+    copied = end = from = rest.lastIndex;
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
+
+function isHexOrColon(c) {
+  return (c >= 48 && c <= 58) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+/** A run of hex digits and colons ending in `:[ip]` is one address when it holds `::`. */
+function ipv6Mapped(text) {
+  let out = '';
+  let copied = 0;
+  let from = 0;
+  let at;
+  while ((at = text.indexOf(':[ip]', from)) !== -1) {
+    let start = at;
+    while (start > from && isHexOrColon(text.charCodeAt(start - 1))) start--;
+    from = at + 5;
+    if (text.slice(start, at + 1).includes('::')) {
+      out += text.slice(copied, start) + '[ip]';
+      copied = from;
+    }
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
+
 /**
  * The on-device scrub. Same rules as the server's, applied in this order:
  * a URL loses any user:password@, then its query and fragment; bearer tokens, JWT-shaped strings,
  * `gt_` keys become [token]; emails become [email]; home directories become
  * ~; IPv4 and IPv6 addresses become [ip]; a run of 32 or more base64 or hex
  * characters becomes [token] unless it is a name or a path (contract 7).
- * Contract 8: the URL scheme boundary, the query through parentheses, IPv6
- * short forms, and every rule linear in its input.
+ * Contract 8: the query through parentheses, IPv4-mapped IPv6, last URL
+ * passes with a wider scheme boundary, and every rule linear in its input.
  */
 const SCRUB_RULES = [
-  // No lookbehind anywhere (older browsers refuse to parse one): a rule that
-  // starts with a repeated class captures the one character before the run
-  // instead, so a match is tried only where a run starts and a long run with
-  // no match is walked once. Every rule is linear (contract 8).
-  // A URL (contract 8): the scheme is the whole word before '://', from a
-  // word boundary where ASCII letters, digits, '_', '+', '.', '-' and every
-  // character outside ASCII are word characters, so `1.https://` and
-  // `éhttps://` are URLs too. It loses any user:password@ (up to the LAST
-  // '@' before the path), its query and its fragment; a '(' or ')' does not
-  // end the query.
-  [
-    /(^|[^A-Za-z0-9_+.\-\u0080-\uFFFF])([A-Za-z0-9_+.\-\u0080-\uFFFF]+:\/\/)(?:[^\s/?#'"<>]*@)?([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?/g,
-    '$1$2$3',
-  ],
+  // No lookbehind anywhere (older browsers refuse to parse one). The URL
+  // rules and the IPv4-mapped rule find their anchor (`://`, `:[ip]`) and
+  // walk back over the run before it, which is what the server's lookbehind
+  // does, once per run; every other rule that starts with a repeated class
+  // captures the one character before the run. Every rule is linear
+  // (contract 8). `\s` is the server's set: this engine's.
+  // Version 7's URL rule: the scheme starts with an ASCII letter that does
+  // not follow a letter, digit, '+', '.' or '-'. It loses any user:password@
+  // (up to the LAST '@' before the path), its query and its fragment; a '('
+  // or ')' does not end the query (contract 8).
+  [(text) => urlPass(text, isSchemeChar, true, URL_REST, (scheme, m) => scheme + m[1])],
   // Every other boundary is an ASCII word boundary, as on the server.
   [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, '[token]'],
   [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, '[token]'],
@@ -809,13 +875,14 @@ const SCRUB_RULES = [
   [/\/(?:Users|home)\/[^/\\'"<>:\r\n]*/g, '~'],
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[ip]'],
   [/\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b/gi, '[ip]'],
-  // A short form (contract 8: `::1`, `fe80::1`) and one that ends in an IPv4
-  // address (`::ffff:1.2.3.4`, already `::ffff:[ip]` here) is one address.
-  // It needs a digit, so a scope like Face::Add is kept.
+  // A short form (`::1`, `fe80::1`) needs a digit, so a scope like Face::Add is kept.
   [
-    /(?:\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}\b)?(?::?\[ip\])?/gi,
-    (match) => (/\d/.test(match) || match.endsWith('[ip]') ? '[ip]' : match),
+    /(?:\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}\b)?/gi,
+    (match) => (/\d/.test(match) ? '[ip]' : match),
   ],
+  // Contract 8: a short form that ends in an IPv4 address (`::ffff:1.2.3.4`,
+  // already `::ffff:[ip]` here) is one address.
+  [ipv6Mapped],
   // A long run is a token unless it is a name or a path (contract 7, the
   // server's rule 6). Scrubbing wins on doubt: the keep rules only narrow.
   [
@@ -825,6 +892,14 @@ const SCRUB_RULES = [
         ? run
         : '[token]',
   ],
+  // Contract 8's last URL passes, after the long runs, so they only ever
+  // remove more than version 7 did. The scheme is the whole word before
+  // '://', possibly empty, from a word boundary where ASCII letters,
+  // digits, '_', '+', '.', '-' and every character outside ASCII are word
+  // characters: `1.https://`, `9https://`, `éhttps://` and `[token]://` lose
+  // their query too, and a URL nested in another's path loses its userinfo.
+  [(text) => urlPass(text, isUrlWordChar, false, USERINFO_REST, (scheme) => scheme)],
+  [(text) => urlPass(text, isUrlWordChar, false, QUERY_REST, (scheme, m) => scheme + m[1])],
 ];
 
 /** A thrown error, a rejection or a failed request: never pushed out of the boot hold by a console line. */
@@ -895,7 +970,9 @@ function keepRun(run, before, after) {
 
 function scrubText(value) {
   let text = String(value == null ? '' : value);
-  for (const [pattern, replacement] of SCRUB_RULES) text = text.replace(pattern, replacement);
+  for (const [pattern, replacement] of SCRUB_RULES) {
+    text = typeof pattern === 'function' ? pattern(text) : text.replace(pattern, replacement);
+  }
   return text;
 }
 
