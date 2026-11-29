@@ -1109,6 +1109,14 @@ call `cancelReport`. Unfinished uploads expire after 15 minutes. The server allo
 two upload authorizations per submission. There is no persistent offline report
 queue or automatic retry/text fallback.
 
+The screenshot only goes to Ravensight's own file host (or today's storage host
+until the switch). Before sending, the SDK checks the upload address the server
+returns: it must start with `https://`, name that host exactly (no port, no user
+name, no look-alike letters) and hold only plain printable characters. Any other
+address sends nothing and fails with `invalid_upload`. The upload never follows
+a redirect; a redirect fails with `upload_failed`, and you can retry the same
+prepared report.
+
 Text counts as one usage event; attaching an image adds 20,000 events, reserved
 before upload. Failed/canceled image processing releases the reservation. These
 are the existing Player Reports rates, not Playtest-run pricing. Capture and

@@ -43,6 +43,9 @@ const NAMED_EXPORTS = [
   'adFormatFrom',
   'ERROR_CAPS',
   'scrubText',
+  'UPLOAD_ALLOWED_HOSTS',
+  'UPLOAD_LEGACY_HOST_SHA256',
+  'isAllowedUploadUrl',
   'SiteTracker',
   'createSiteTracker',
 ];
