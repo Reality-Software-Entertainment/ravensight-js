@@ -77,6 +77,8 @@ export async function startMockServer(config = {}) {
     signing: Boolean(config.signing),
     /** When set, `errorCapture` on the settings and session answers. */
     errorCapture: config.errorCapture === undefined ? undefined : config.errorCapture,
+    /** When set, `positionSampling` on the settings and session answers. Mutable between requests. */
+    positionSampling: config.positionSampling === undefined ? undefined : config.positionSampling,
     /** When a string, every session answer carries identify: { salt }. Null leaves it out (an older server). */
     identifySalt: config.identifySalt == null ? null : config.identifySalt,
     /** Every POST /identify: { token, body, text }. */
@@ -108,6 +110,7 @@ export async function startMockServer(config = {}) {
       if (state.settingsStatus !== 200) return send(res, state.settingsStatus, { error: 'boom' });
       const settings = { trackingEnabled: state.trackingEnabled };
       if (state.errorCapture !== undefined) settings.errorCapture = state.errorCapture;
+      if (state.positionSampling !== undefined) settings.positionSampling = state.positionSampling;
       return send(res, 200, settings);
     }
 
@@ -153,6 +156,7 @@ export async function startMockServer(config = {}) {
         created.signing = { algorithm: 'HMAC-SHA256', version: 1, secret: 'secret_' + state.seq, serverTime: Math.floor(Date.now() / 1000) };
       }
       if (state.errorCapture !== undefined) created.errorCapture = state.errorCapture;
+      if (state.positionSampling !== undefined) created.positionSampling = state.positionSampling;
       if (typeof state.identifySalt === 'string') created.identify = { salt: state.identifySalt };
       if (body && body.joinToken != null && state.joinSynthetic != null) {
         created.joined = true;

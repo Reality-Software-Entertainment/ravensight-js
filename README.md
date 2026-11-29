@@ -363,6 +363,32 @@ follow `track()`. It returns what `track()` returns.
 Level heatmaps read `rs_x` and `rs_y` first, then plain `x` and `y`, so events
 you already send with `x` and `y` keep working.
 
+### Sampled positions
+
+`rs.samplePositions(getPosition)` sends where the player is every few
+seconds, so Level heatmaps can show where players spend their time, not only
+where they die or quit. `getPosition()` returns `{ x, y, level }` in the same
+units as `trackAt()`, or `null` when there is nothing to sample (a menu, a
+cutscene, a loading screen).
+
+```js
+ravensight.samplePositions(() =>
+  inMenu ? null : { x: player.x, y: player.y, level: currentLevel });
+```
+
+Nothing is sent until the studio turns sampling on in the game's settings
+and picks how often (every 1, 2, 5, 10, 30 or 60 seconds). The SDK reads the
+interval from the server when it starts and when it opens a session, so a
+change reaches builds already shipped, and turning it off stops the samples.
+`rs.stopSamplingPositions()` stops it from the game's side.
+
+Each sample is one `rs_position` event with `rs_kind: 'position'`, and it is
+one event on the event meter like any other. At 5 seconds an hour of play is
+720 events. The SDK sends at most 3,600 samples a session, nothing without
+consent or while tracking is off, and nothing while the page is hidden. A
+`getPosition` that throws or returns the wrong shape sends nothing and warns
+once; it never breaks the game.
+
 ### `await rs.flush()`
 
 Sends queued events now. Returns `{ sent, queued }`. Concurrent calls are safe.

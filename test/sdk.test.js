@@ -698,7 +698,7 @@ test('the generated CommonJS build exposes the same surface', () => {
   assert.equal(typeof cjs.Ravensight.prototype.setDeviceId, 'function');
   assert.equal(typeof cjs.Ravensight.prototype.resetDeviceId, 'function');
   assert.equal(cjs.MAX_BATCH_SIZE, 50);
-  assert.deepEqual(cjs.RS_KINDS, ['level_start', 'level_complete', 'death', 'none', 'purchase', 'resource', 'progression', 'error', 'health', 'ad', 'attribution']);
+  assert.deepEqual(cjs.RS_KINDS, ['level_start', 'level_complete', 'death', 'none', 'purchase', 'resource', 'progression', 'error', 'health', 'ad', 'attribution', 'position']);
   assert.equal(typeof cjs.Ravensight.prototype.joinSession, 'function');
   assert.equal(typeof cjs.MemoryStorage, 'function');
   assert.equal(typeof cjs.RavensightError, 'function');
@@ -1582,7 +1582,7 @@ test('a 403 playtest_job_closed is fatal: tracking stops and the timer with it',
 // --- Reserved rs_ keys ----------------------------------------------------
 
 test('RS_KINDS is every rs_kind value, frozen', () => {
-  assert.deepEqual(RS_KINDS, ['level_start', 'level_complete', 'death', 'none', 'purchase', 'resource', 'progression', 'error', 'health', 'ad', 'attribution']);
+  assert.deepEqual(RS_KINDS, ['level_start', 'level_complete', 'death', 'none', 'purchase', 'resource', 'progression', 'error', 'health', 'ad', 'attribution', 'position']);
   assert.ok(Object.isFrozen(RS_KINDS));
 });
 
@@ -2004,10 +2004,10 @@ const lastEvent = (rs) => {
   return { ...event, data };
 };
 
-test('RS_KINDS holds the level kinds and the five typed kinds, frozen', () => {
+test('RS_KINDS holds the level kinds and the typed kinds and position, frozen', () => {
   assert.deepEqual(RS_KINDS, [
     'level_start', 'level_complete', 'death', 'none',
-    'purchase', 'resource', 'progression', 'error', 'health', 'ad', 'attribution',
+    'purchase', 'resource', 'progression', 'error', 'health', 'ad', 'attribution', 'position',
   ]);
   assert.ok(Object.isFrozen(RS_KINDS));
 });
