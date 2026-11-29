@@ -7,7 +7,7 @@
  * Docs: https://ravensight.io/docs/
  */
 
-const VERSION = '0.12.3';
+const VERSION = '0.13.0';
 
 const DEFAULT_API_URL = 'https://api.ravensight.io/api/v1';
 
@@ -23,8 +23,13 @@ const FEEDBACK_CATEGORIES = Object.freeze(['bug', 'suggestion', 'complaint', 'pr
  */
 const RS_KINDS = Object.freeze([
   'level_start', 'level_complete', 'death', 'none',
-  'purchase', 'resource', 'progression', 'error', 'health', 'ad', 'attribution',
+  'purchase', 'resource', 'progression', 'error', 'health', 'ad', 'attribution', 'position',
 ]);
+
+/** The sampling intervals, in seconds, a game's settings may give. Anything else is off. */
+const POSITION_SAMPLE_SECONDS = Object.freeze([2, 5, 10, 30, 60]);
+/** The most position samples one session sends. */
+const MAX_POSITION_SAMPLES = 3600;
 
 /** The reserved keys Ravensight reads. Any other `rs_` key is a typo or a clash. */
 // `rs_invalid` is deliberately absent: only the server writes it.
@@ -2010,6 +2015,16 @@ class Ravensight {
     /** Set by a 403 playtest_job_closed. Permanent for this client. */
     this._playtestClosed = false;
 
+    // Sampled positions: off until a settings or session answer gives an interval
+    // and the game calls samplePositions().
+    this.positionSampling = { intervalSeconds: 0 };
+    this._positionGetter = null;
+    this._positionTimer = null;
+    this._positionTimerSeconds = 0;
+    this._positionSamples = { generation: -1, count: 0 };
+    this._positionShapeWarned = false;
+    this._positionThrowWarned = false;
+
     // Read the persisted queue before anything new is queued, so restored
     // events keep their place ahead of this launch's own.
     this._openQueue();
@@ -2297,6 +2312,104 @@ class Ravensight {
       }
     }
     return this.track(event, props, options);
+  }
+
+  // --- Sampled positions --------------------------------------------------
+
+  /**
+   * Sample where the player is, at the interval the game's settings give
+   * (`positionSampling.intervalSeconds` on the settings and session answers;
+   * absent or 0 is off, so nothing is sent until the studio turns it on).
+   * `getPosition()` returns `{ x, y, level }`, or null when there is nothing to
+   * sample (a menu, a cutscene). Each sample is one `rs_position` event with
+   * `rs_kind: 'position'`, sent through track(), so consent, the queue and
+   * batching apply. At most MAX_POSITION_SAMPLES a session, none while the
+   * client is inactive or a web page is hidden. Calling it again replaces the
+   * getter. Returns false when `getPosition` is not a function or after dispose().
+   * @param {() => ({x: number, y: number, level: string} | null | undefined)} getPosition
+   * @returns {boolean}
+   */
+  samplePositions(getPosition) {
+    if (typeof getPosition !== 'function' || this._disposing || this._disposed) return false;
+    this._positionGetter = getPosition;
+    this._syncPositionTimer();
+    return true;
+  }
+
+  /** Stops sampling positions. Safe to call at any time. */
+  stopSamplingPositions() {
+    this._positionGetter = null;
+    this._syncPositionTimer();
+  }
+
+  /** True while a sampling timer is running. */
+  get samplingPositions() {
+    return this._positionTimer !== null;
+  }
+
+  /** Reads `positionSampling: { intervalSeconds }` from a settings or session answer. Absent or unknown is off. */
+  _readPositionSampling(body) {
+    const answer = body && body.positionSampling;
+    const seconds = answer && typeof answer === 'object' ? answer.intervalSeconds : 0;
+    this.positionSampling = { intervalSeconds: POSITION_SAMPLE_SECONDS.includes(seconds) ? seconds : 0 };
+    this._syncPositionTimer();
+  }
+
+  /** Starts, restarts or stops the sampling timer to match the getter, the interval and the client state. */
+  _syncPositionTimer() {
+    const seconds = this.positionSampling.intervalSeconds;
+    const want = Boolean(this._positionGetter) && seconds > 0 && !this._disposing && !this._disposed;
+    if (this._positionTimer !== null && (!want || this._positionTimerSeconds !== seconds)) {
+      clearInterval(this._positionTimer);
+      this._positionTimer = null;
+      this._positionTimerSeconds = 0;
+    }
+    if (want && this._positionTimer === null) {
+      // Never faster than one a second, whatever the answer said.
+      this._positionTimer = setInterval(() => this._samplePosition(), Math.max(1, seconds) * 1000);
+      if (this._positionTimer && typeof this._positionTimer.unref === 'function') this._positionTimer.unref();
+      this._positionTimerSeconds = seconds;
+    }
+  }
+
+  /** One tick: asks the game where the player is and sends one sample. Never throws. */
+  _samplePosition() {
+    if (!this._positionGetter || !this.isActive) return false;
+    if (isBrowser() && typeof document !== 'undefined' && document.hidden) return false;
+    const generation = this._generation(this.deviceId);
+    if (this._positionSamples.generation !== generation) this._positionSamples = { generation, count: 0 };
+    if (this._positionSamples.count >= MAX_POSITION_SAMPLES) return false;
+    let position;
+    try {
+      position = this._positionGetter();
+    } catch (err) {
+      if (!this._positionThrowWarned) {
+        this._positionThrowWarned = true;
+        if (typeof console !== 'undefined') console.warn('[ravensight] samplePositions: getPosition threw; no sample sent (further throws are not logged)', err);
+      }
+      return false;
+    }
+    if (position === null || position === undefined) return false;
+    let x;
+    let y;
+    let level;
+    try {
+      if (typeof position === 'object') ({ x, y, level } = position);
+    } catch (_err) {
+      x = undefined;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !isNonEmptyString(level)) {
+      if (!this._positionShapeWarned) {
+        this._positionShapeWarned = true;
+        if (typeof console !== 'undefined') {
+          console.warn('[ravensight] samplePositions: getPosition must return { x, y, level } with finite numbers and a level name, or null; no sample sent (further bad positions are not logged)');
+        }
+      }
+      return false;
+    }
+    if (!this.track('rs_position', { rs_kind: 'position', rs_x: x, rs_y: y, level })) return false;
+    this._positionSamples.count += 1;
+    return true;
   }
 
   // --- Typed events -------------------------------------------------------
@@ -2698,6 +2811,7 @@ class Ravensight {
       if (!this.errorCapture.trail) this._trail.length = 0;
     }
     this._errorAnswered = true;
+    this._readPositionSampling(body);
     this._syncErrorCapture();
     // Boot errors: sent now that capture is known to be on, else already discarded.
     const held = this._bootErrors.splice(0);
@@ -3810,6 +3924,7 @@ class Ravensight {
 
     this._disposing = true;
     this._stopTimer();
+    this._syncPositionTimer();
     this._unbindLifecycle();
     this._syncErrorCapture();
 

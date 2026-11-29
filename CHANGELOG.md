@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.12.3 - 2026-11-29
+## 0.13.0 - 2026-11-29
+
+* `samplePositions(getPosition)` and `stopSamplingPositions()`: sampled
+  positions for Level heatmaps. `getPosition()` returns `{ x, y, level }` or
+  `null`. The SDK samples at the interval the game's settings give
+  (`positionSampling.intervalSeconds` on the settings and session answers:
+  2, 5, 10, 30 or 60 seconds; absent, 1 or anything else is off) and sends
+  each sample as one `rs_position` event with `rs_kind: 'position'`, `rs_x`,
+  `rs_y` and `level`. At most 3,600 samples a session, never faster than one
+  a second, nothing while inactive or while a page is hidden. A getter that
+  throws or returns a bad shape sends nothing and warns once.
+* `position` is a known `rs_kind`.
 
 * Scrub contract version 8.
   * A URL's query and fragment no longer stop at `(` or `)`.
@@ -25,7 +36,6 @@
   * Every rule runs in time linear in its input. A URL rule that could
     rescan a long line from every position is gone; the tests now scrub 51
     adversarial 100,000 character lines, each within 3 seconds.
-## Unreleased
 
 * Screenshot uploads only go to Ravensight's own file host (or today's
   storage host until the switch), and are refused before sending otherwise.
