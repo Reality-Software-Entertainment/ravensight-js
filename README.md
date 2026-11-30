@@ -363,6 +363,32 @@ follow `track()`. It returns what `track()` returns.
 Level heatmaps read `rs_x` and `rs_y` first, then plain `x` and `y`, so events
 you already send with `x` and `y` keep working.
 
+### Sampled positions
+
+`rs.samplePositions(getPosition)` sends where the player is every few
+seconds, so Level heatmaps can show where players spend their time, not only
+where they die or quit. `getPosition()` returns `{ x, y, level }` in the same
+units as `trackAt()`, or `null` when there is nothing to sample (a menu, a
+cutscene, a loading screen).
+
+```js
+ravensight.samplePositions(() =>
+  inMenu ? null : { x: player.x, y: player.y, level: currentLevel });
+```
+
+Nothing is sent until the studio turns sampling on in the game's settings
+and picks how often (every 2, 5, 10, 30 or 60 seconds). The SDK reads the
+interval from the server when it starts and when it opens a session, so a
+change reaches builds already shipped, and turning it off stops the samples.
+`rs.stopSamplingPositions()` stops it from the game's side.
+
+Each sample is one `rs_position` event with `rs_kind: 'position'`, and it is
+one event on the event meter like any other. At 5 seconds an hour of play is
+720 events. The SDK sends at most 3,600 samples a session, nothing without
+consent or while tracking is off, and nothing while the page is hidden. A
+`getPosition` that throws or returns the wrong shape sends nothing and warns
+once; it never breaks the game.
+
 ### `await rs.flush()`
 
 Sends queued events now. Returns `{ sent, queued }`. Concurrent calls are safe.
@@ -627,11 +653,13 @@ and `await rs.flush()` in its own handler.
 
 Before anything is queued, the message, stack and trail are scrubbed on the
 device: emails become `[email]`, bearer tokens, JWTs, `gt_` keys and long
-token-like runs become `[token]`, IP addresses become `[ip]`, home folders
+token-like runs become `[token]`, IP addresses become `[ip]` (IPv6 short
+forms such as `::1` and `::ffff:1.2.3.4` included), home folders
 (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`,
 `C:\Documents and Settings\<name>`, the whole name, spaces included) become
 `~`, and a URL
-loses any `user:password@`, its query and its fragment. Long text is cut
+loses any `user:password@`, its query and its fragment, even when it is
+joined to the word before it. Long text is cut
 before it is scrubbed, so a huge log line costs little. The server scrubs
 again. Messages are cut to
 200 characters and stacks to 2,000. Text you send yourself with
@@ -1108,6 +1136,14 @@ not a failure; use `getReportStatus`. To abandon an incomplete upload explicitly
 call `cancelReport`. Unfinished uploads expire after 15 minutes. The server allows
 two upload authorizations per submission. There is no persistent offline report
 queue or automatic retry/text fallback.
+
+The screenshot only goes to Ravensight's own file host (or today's storage host
+until the switch). Before sending, the SDK checks the upload address the server
+returns: it must start with `https://`, name that host exactly (no port, no user
+name, no look-alike letters) and hold only plain printable characters. Any other
+address sends nothing and fails with `invalid_upload`. The upload never follows
+a redirect; a redirect fails with `upload_failed`, and you can retry the same
+prepared report.
 
 Text counts as one usage event; attaching an image adds 20,000 events, reserved
 before upload. Failed/canceled image processing releases the reservation. These

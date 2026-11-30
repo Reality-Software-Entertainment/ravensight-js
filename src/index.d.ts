@@ -26,9 +26,19 @@ export interface PlayerReportResult {
 
 export type RsKind =
   | 'level_start' | 'level_complete' | 'death' | 'none'
-  | 'purchase' | 'resource' | 'progression' | 'error' | 'health' | 'ad' | 'attribution';
+  | 'purchase' | 'resource' | 'progression' | 'error' | 'health' | 'ad' | 'attribution' | 'position';
 /** The values the reserved rs_kind property accepts, frozen. Keys starting with rs_ are reserved. */
 export declare const RS_KINDS: readonly RsKind[];
+/** The sampling intervals, in seconds, a game's settings may give: 2, 5, 10, 30 or 60. Anything else is off. */
+export declare const POSITION_SAMPLE_SECONDS: readonly number[];
+/** The most position samples one session sends: 3600. */
+export declare const MAX_POSITION_SAMPLES: number;
+/** Where the player is now, for samplePositions(): game units, y growing downward, and the level's name. */
+export interface SampledPosition {
+  x: number;
+  y: number;
+  level: string;
+}
 
 export interface RavensightStorage {
   getItem(key: string): string | null;
@@ -153,6 +163,16 @@ export declare const ERROR_CAPS: Readonly<{
 
 /** The on-device scrub applied to every automatic capture: emails, tokens, keys, addresses, home paths, URL queries. */
 export declare function scrubText(value: unknown): string;
+
+/** Upload host check, version 1: the hosts a screenshot upload may go to. */
+export declare const UPLOAD_ALLOWED_HOSTS: readonly string[];
+/** SHA-256 (lower-case hex) of each storage host accepted until Ravensight's own file host is switched on. */
+export declare const UPLOAD_LEGACY_HOST_SHA256: readonly string[];
+/**
+ * Upload host check, version 1. Pure and synchronous; opens no connection.
+ * True only when `url` is an exact `https://` address on an allowed host.
+ */
+export declare function isAllowedUploadUrl(url: unknown, allowedHosts?: readonly string[], legacyHostSha256?: readonly string[]): boolean;
 
 /** Fields shared by every typed helper. Reserved rs_ keys win over `data`. */
 export interface TypedEventBase {
@@ -397,6 +417,21 @@ export declare class Ravensight {
    * @example ravensight.trackAt('player_died', { x: player.x, y: player.y }, { level: 'cave_2', rs_kind: 'death' });
    */
   trackAt(event: string, position: Position | null | undefined, data?: Record<string, unknown> | null, options?: TrackOptions): boolean;
+  /**
+   * Sample where the player is, at the interval the game's settings give (off until the studio turns
+   * it on). Each sample is one `rs_position` event with `rs_kind: 'position'`, at most 3600 a session,
+   * none while inactive or while a web page is hidden. Return null from `getPosition` to skip a tick.
+   * Calling it again replaces the getter. False when `getPosition` is not a function or after dispose().
+   *
+   * @example ravensight.samplePositions(() => inMenu ? null : { x: player.x, y: player.y, level: levelName });
+   */
+  samplePositions(getPosition: () => SampledPosition | null | undefined): boolean;
+  /** Stops sampling positions. */
+  stopSamplingPositions(): void;
+  /** True while a sampling timer is running. */
+  readonly samplingPositions: boolean;
+  /** The game's sampling interval from the last settings or session answer; 0 is off. */
+  positionSampling: { intervalSeconds: number };
   /** Typed event helpers over track(). Default event name `purchase`. Never throws on bad input; the server flags it. */
   trackPurchase(options: PurchaseOptions, trackOptions?: TrackOptions): boolean;
   /** Default event name `resource_source` or `resource_sink` by flow. */

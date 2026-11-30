@@ -7,7 +7,7 @@
  * Docs: https://ravensight.io/docs/
  */
 
-const VERSION = '0.12.2';
+const VERSION = '0.13.0';
 
 const DEFAULT_API_URL = 'https://api.ravensight.io/api/v1';
 
@@ -23,8 +23,13 @@ const FEEDBACK_CATEGORIES = Object.freeze(['bug', 'suggestion', 'complaint', 'pr
  */
 const RS_KINDS = Object.freeze([
   'level_start', 'level_complete', 'death', 'none',
-  'purchase', 'resource', 'progression', 'error', 'health', 'ad', 'attribution',
+  'purchase', 'resource', 'progression', 'error', 'health', 'ad', 'attribution', 'position',
 ]);
+
+/** The sampling intervals, in seconds, a game's settings may give. Anything else is off. */
+const POSITION_SAMPLE_SECONDS = Object.freeze([2, 5, 10, 30, 60]);
+/** The most position samples one session sends. */
+const MAX_POSITION_SAMPLES = 3600;
 
 /** The reserved keys Ravensight reads. Any other `rs_` key is a typo or a clash. */
 // `rs_invalid` is deliberately absent: only the server writes it.
@@ -158,6 +163,43 @@ function hmacSha256Hex(secret, message) {
   second.set(outer);
   second.set(innerHash, 64);
   return Array.from(sha256(second), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Upload host check, version 1: Ravensight's own file host. */
+const UPLOAD_ALLOWED_HOSTS = Object.freeze(['files.ravensight.io']);
+
+/**
+ * Lower-case hex SHA-256 of each storage host the API signs for today, kept
+ * until our own files host is switched on; see the platform's files domain
+ * plan. Listed by digest so this public source names no host.
+ */
+const UPLOAD_LEGACY_HOST_SHA256 = Object.freeze([
+  '122a74a5f5c4b2117d5164b9ee95b65acdcf84a07cd7f61f9c7866e77dce5d3b',
+  '06c38eaa529f42579c9f1c736ab9dedcb576ed537a927fc107ba49db7ba6e5b6',
+  'd6659f726f4a58691c4004f477056bc8ea49bbc3a2e5215b7fea69cb0224a649',
+]);
+
+/**
+ * Upload host check, version 1 (the shared contract every Ravensight client
+ * implements). Pure and synchronous: it opens no connection. True only for an
+ * address of 1 to 8192 printable ASCII characters with no `@`, `\` or `#`,
+ * starting with exactly `https://`, whose host (up to the first `/` or the
+ * end) is only letters, digits, `.` and `-`, and, lower-cased, is exactly one
+ * of `allowedHosts` or has its SHA-256 in `legacyHostSha256`.
+ */
+function isAllowedUploadUrl(url, allowedHosts = UPLOAD_ALLOWED_HOSTS, legacyHostSha256 = UPLOAD_LEGACY_HOST_SHA256) {
+  if (typeof url !== 'string' || url.length < 1 || url.length > 8192) return false;
+  if (!/^[\x21-\x7e]+$/.test(url)) return false;
+  if (/[@\\#]/.test(url)) return false;
+  if (!url.startsWith('https://')) return false;
+  const rest = url.slice(8);
+  const slash = rest.indexOf('/');
+  const host = slash < 0 ? rest : rest.slice(0, slash);
+  if (!/^[A-Za-z0-9.-]+$/.test(host)) return false;
+  const h = host.toLowerCase();
+  if (allowedHosts.includes(h)) return true;
+  const digest = Array.from(sha256(utf8Bytes(h)), (b) => b.toString(16).padStart(2, '0')).join('');
+  return legacyHostSha256.includes(digest);
 }
 
 /**
@@ -772,23 +814,161 @@ function unwrapFn(fn) {
   return typeof fn === 'function' && typeof fn[WRAPPED] === 'function' ? fn[WRAPPED] : fn;
 }
 
+// The parts of a URL after `://`, matched in place (sticky).
+const URL_REST = /(?:[^\s/?#'"<>]*@)?([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?/y;
+const USERINFO_REST = /[^\s/?#'"<>]*@/y;
+const QUERY_REST = /([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?/y;
+
+function isAsciiLetter(c) {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+/** Version 7's scheme characters: ASCII letters, digits, '+', '.', '-'. */
+function isSchemeChar(c) {
+  return isAsciiLetter(c) || (c >= 48 && c <= 57) || c === 43 || c === 46 || c === 45;
+}
+
+/** Whitespace outside ASCII, as `\s` has it (the server's set). */
+function isWideSpace(c) {
+  return c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 ||
+    c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+}
+
+/** Contract 8's URL word characters: the scheme characters, '_' and anything outside ASCII but whitespace. */
+function isUrlWordChar(c) {
+  return isSchemeChar(c) || c === 95 || (c >= 0x80 && !isWideSpace(c));
+}
+
+// Contract 8: an address glued right after an `[email]` (`a@b.com_c@d.com`
+// is `[email]_c@d.com` after the email rule) becomes `[email]` too, as many
+// times in a row as one is found. A pass after the long runs, so it never
+// takes text an earlier rule would have scrubbed differently; it starts only
+// at an `[email]`, so it is linear.
+const EMAIL_AT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/y;
+
+function replaceGluedEmails(text) {
+  let out = '';
+  let copied = 0;
+  for (let at = text.indexOf('[email]'); at !== -1; at = text.indexOf('[email]', at)) {
+    let end = at + 7;
+    let glued = '';
+    for (;;) {
+      EMAIL_AT.lastIndex = end;
+      if (!EMAIL_AT.exec(text)) break;
+      glued += '[email]';
+      end = EMAIL_AT.lastIndex;
+    }
+    if (glued) {
+      out += text.slice(copied, at) + '[email]' + glued;
+      copied = end;
+    }
+    at = end;
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
+
+// A JWT starts at `eyJ` after an ASCII word boundary. Version 7's pattern,
+// tried in place at each start; when it fails, the rest of that
+// [A-Za-z0-9_-] segment is skipped (every later start in it fails the same
+// way), so `-eyJ-eyJ-eyJ...` is linear (contract 8), with the same output.
+const JWT_START = /\beyJ/g;
+const JWT_AT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/y;
+const SEGMENT_REST = /[A-Za-z0-9_-]*/y;
+
+function replaceJwts(text) {
+  let out = '';
+  let copied = 0;
+  JWT_START.lastIndex = 0;
+  for (let found = JWT_START.exec(text); found; found = JWT_START.exec(text)) {
+    JWT_AT.lastIndex = found.index;
+    if (JWT_AT.exec(text)) {
+      out += text.slice(copied, found.index) + '[token]';
+      copied = JWT_START.lastIndex = JWT_AT.lastIndex;
+    } else {
+      SEGMENT_REST.lastIndex = found.index;
+      SEGMENT_REST.exec(text);
+      JWT_START.lastIndex = SEGMENT_REST.lastIndex;
+    }
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
+
+/**
+ * One URL rule. For each `://`, the scheme is the run of `isWord`
+ * characters before it, and it counts only when the character before the
+ * run is not one (the server's lookbehind; it may sit inside an earlier
+ * match). `needLetter`: the scheme is not empty and starts with a letter.
+ * `rest` is matched right after `://`; `build` gives the replacement.
+ */
+function urlPass(text, isWord, needLetter, rest, build) {
+  let out = '';
+  let copied = 0;
+  let end = 0;
+  let from = 0;
+  let at;
+  while ((at = text.indexOf('://', from)) !== -1) {
+    from = at + 1;
+    let start = at;
+    while (start > end && isWord(text.charCodeAt(start - 1))) start--;
+    if (start > 0 && isWord(text.charCodeAt(start - 1))) continue;
+    if (needLetter && (start === at || !isAsciiLetter(text.charCodeAt(start)))) continue;
+    rest.lastIndex = at + 3;
+    const m = rest.exec(text);
+    if (!m) continue;
+    out += text.slice(copied, start) + build(text.slice(start, at + 3), m);
+    copied = end = from = rest.lastIndex;
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
+
+function isHexOrColon(c) {
+  return (c >= 48 && c <= 58) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+/** A run of hex digits and colons ending in `:[ip]` is one address when it holds `::`. */
+function ipv6Mapped(text) {
+  let out = '';
+  let copied = 0;
+  let from = 0;
+  let at;
+  while ((at = text.indexOf(':[ip]', from)) !== -1) {
+    let start = at;
+    while (start > from && isHexOrColon(text.charCodeAt(start - 1))) start--;
+    from = at + 5;
+    if (text.slice(start, at + 1).includes('::')) {
+      out += text.slice(copied, start) + '[ip]';
+      copied = from;
+    }
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
+
 /**
  * The on-device scrub. Same rules as the server's, applied in this order:
  * a URL loses any user:password@, then its query and fragment; bearer tokens, JWT-shaped strings,
  * `gt_` keys become [token]; emails become [email]; home directories become
  * ~; IPv4 and IPv6 addresses become [ip]; a run of 32 or more base64 or hex
  * characters becomes [token] unless it is a name or a path (contract 7).
+ * Contract 8: the query through parentheses, IPv4-mapped IPv6, last URL
+ * passes with a wider scheme boundary, and every rule linear in its input.
  */
 const SCRUB_RULES = [
-  // Anchored at a word boundary or a non-class character, so a long run
-  // with no match is walked once, not once per start position.
-  // The userinfo runs to the LAST '@' before the path (`user:pa@ss@host`).
-  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/?#]+@/gi, '$1'],
-  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/[^\s?#'"<>()]+)[?#][^\s'"<>()]*/gi, '$1'],
-  [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, '[token]'],
-  [/\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?/g, '[token]'],
+  // No lookbehind anywhere (older browsers refuse to parse one). The URL
+  // rules and the IPv4-mapped rule find their anchor (`://`, `:[ip]`) and
+  // walk back over the run before it, which is what the server's lookbehind
+  // does, once per run; every other rule that starts with a repeated class
+  // captures the one character before the run. Every rule is linear
+  // (contract 8). `\s` is the server's set: this engine's.
+  // Version 7's URL rule: the scheme starts with an ASCII letter that does
+  // not follow a letter, digit, '+', '.' or '-'. It loses any user:password@
+  // (up to the LAST '@' before the path), its query and its fragment; a '('
+  // or ')' does not end the query (contract 8).
+  [(text) => urlPass(text, isSchemeChar, true, URL_REST, (scheme, m) => scheme + m[1])],
+  // Every other boundary is an ASCII word boundary, as on the server.
+  [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, '[token]'],
+  [replaceJwts],
   [/\bgt_[A-Za-z0-9_]+/g, '[token]'],
-  [/(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, '$1[email]'],
+  [/(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '$1[email]'],
   // A home folder is the whole segment up to the next slash, quote, <, >,
   // ':' or end of line, spaces included (contract 5): a name can be `Jo Ann`.
   // No word boundary before the drive letter: `1C:\\Users\\ann` is a home too.
@@ -796,10 +976,11 @@ const SCRUB_RULES = [
   // A home folder name may be empty (`C:\\Users\\/...`), as on the server.
   [/\/(?:Users|home)\/[^/\\'"<>:\r\n]*/g, '~'],
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[ip]'],
+  [/\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b/gi, '[ip]'],
+  // A short form (`::1`, `fe80::1`) needs a digit, so a scope like Face::Add is kept.
   [
-    /(^|[^0-9A-Za-z:.])((?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})?|::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})(?![0-9A-Za-z:])/g,
-    // An address has a digit somewhere, so a scope like Face::Add is kept.
-    (match, before, address) => (/\d/.test(address) ? before + '[ip]' : match),
+    /(?:\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}\b)?/gi,
+    (match) => (/\d/.test(match) ? '[ip]' : match),
   ],
   // A long run is a token unless it is a name or a path (contract 7, the
   // server's rule 6). Scrubbing wins on doubt: the keep rules only narrow.
@@ -810,6 +991,19 @@ const SCRUB_RULES = [
         ? run
         : '[token]',
   ],
+  [replaceGluedEmails],
+  // Contract 8: a short form that ends in an IPv4 address (`::ffff:1.2.3.4`,
+  // already `::ffff:[ip]` here) is one address. After the long runs, so it
+  // never starts inside a run and leaves a secret's head behind.
+  [ipv6Mapped],
+  // Contract 8's last URL passes, after the long runs, so they only ever
+  // remove more than version 7 did. The scheme is the whole word before
+  // '://', possibly empty, from a word boundary where ASCII letters,
+  // digits, '_', '+', '.', '-' and every character outside ASCII are word
+  // characters: `1.https://`, `9https://`, `éhttps://` and `[token]://` lose
+  // their query too, and a URL nested in another's path loses its userinfo.
+  [(text) => urlPass(text, isUrlWordChar, false, USERINFO_REST, (scheme) => scheme)],
+  [(text) => urlPass(text, isUrlWordChar, false, QUERY_REST, (scheme, m) => scheme + m[1])],
 ];
 
 /** A thrown error, a rejection or a failed request: never pushed out of the boot hold by a console line. */
@@ -880,14 +1074,16 @@ function keepRun(run, before, after) {
 
 function scrubText(value) {
   let text = String(value == null ? '' : value);
-  for (const [pattern, replacement] of SCRUB_RULES) text = text.replace(pattern, replacement);
+  for (const [pattern, replacement] of SCRUB_RULES) {
+    text = typeof pattern === 'function' ? pattern(text) : text.replace(pattern, replacement);
+  }
   return text;
 }
 
 /** Scrub, then cut to `max` characters. */
 /**
- * Cut to 4 times `max`, scrub, then cut to `max`. Some scrub rules are
- * quadratic in their input, so they never see more than a bounded string.
+ * Cut to 4 times `max`, scrub, then cut to `max`, so a huge line never costs
+ * more than a bounded scrub (every rule is linear since contract 8).
  */
 function cleanText(value, max) {
   return cutText(scrubText(preCut(value, max * 4)), max);
@@ -1819,6 +2015,16 @@ class Ravensight {
     /** Set by a 403 playtest_job_closed. Permanent for this client. */
     this._playtestClosed = false;
 
+    // Sampled positions: off until a settings or session answer gives an interval
+    // and the game calls samplePositions().
+    this.positionSampling = { intervalSeconds: 0 };
+    this._positionGetter = null;
+    this._positionTimer = null;
+    this._positionTimerSeconds = 0;
+    this._positionSamples = { generation: -1, count: 0 };
+    this._positionShapeWarned = false;
+    this._positionThrowWarned = false;
+
     // Read the persisted queue before anything new is queued, so restored
     // events keep their place ahead of this launch's own.
     this._openQueue();
@@ -2106,6 +2312,104 @@ class Ravensight {
       }
     }
     return this.track(event, props, options);
+  }
+
+  // --- Sampled positions --------------------------------------------------
+
+  /**
+   * Sample where the player is, at the interval the game's settings give
+   * (`positionSampling.intervalSeconds` on the settings and session answers;
+   * absent or 0 is off, so nothing is sent until the studio turns it on).
+   * `getPosition()` returns `{ x, y, level }`, or null when there is nothing to
+   * sample (a menu, a cutscene). Each sample is one `rs_position` event with
+   * `rs_kind: 'position'`, sent through track(), so consent, the queue and
+   * batching apply. At most MAX_POSITION_SAMPLES a session, none while the
+   * client is inactive or a web page is hidden. Calling it again replaces the
+   * getter. Returns false when `getPosition` is not a function or after dispose().
+   * @param {() => ({x: number, y: number, level: string} | null | undefined)} getPosition
+   * @returns {boolean}
+   */
+  samplePositions(getPosition) {
+    if (typeof getPosition !== 'function' || this._disposing || this._disposed) return false;
+    this._positionGetter = getPosition;
+    this._syncPositionTimer();
+    return true;
+  }
+
+  /** Stops sampling positions. Safe to call at any time. */
+  stopSamplingPositions() {
+    this._positionGetter = null;
+    this._syncPositionTimer();
+  }
+
+  /** True while a sampling timer is running. */
+  get samplingPositions() {
+    return this._positionTimer !== null;
+  }
+
+  /** Reads `positionSampling: { intervalSeconds }` from a settings or session answer. Absent or unknown is off. */
+  _readPositionSampling(body) {
+    const answer = body && body.positionSampling;
+    const seconds = answer && typeof answer === 'object' ? answer.intervalSeconds : 0;
+    this.positionSampling = { intervalSeconds: POSITION_SAMPLE_SECONDS.includes(seconds) ? seconds : 0 };
+    this._syncPositionTimer();
+  }
+
+  /** Starts, restarts or stops the sampling timer to match the getter, the interval and the client state. */
+  _syncPositionTimer() {
+    const seconds = this.positionSampling.intervalSeconds;
+    const want = Boolean(this._positionGetter) && seconds > 0 && !this._disposing && !this._disposed;
+    if (this._positionTimer !== null && (!want || this._positionTimerSeconds !== seconds)) {
+      clearInterval(this._positionTimer);
+      this._positionTimer = null;
+      this._positionTimerSeconds = 0;
+    }
+    if (want && this._positionTimer === null) {
+      // Never faster than one a second, whatever the answer said.
+      this._positionTimer = setInterval(() => this._samplePosition(), Math.max(1, seconds) * 1000);
+      if (this._positionTimer && typeof this._positionTimer.unref === 'function') this._positionTimer.unref();
+      this._positionTimerSeconds = seconds;
+    }
+  }
+
+  /** One tick: asks the game where the player is and sends one sample. Never throws. */
+  _samplePosition() {
+    if (!this._positionGetter || !this.isActive) return false;
+    if (isBrowser() && typeof document !== 'undefined' && document.hidden) return false;
+    const generation = this._generation(this.deviceId);
+    if (this._positionSamples.generation !== generation) this._positionSamples = { generation, count: 0 };
+    if (this._positionSamples.count >= MAX_POSITION_SAMPLES) return false;
+    let position;
+    try {
+      position = this._positionGetter();
+    } catch (err) {
+      if (!this._positionThrowWarned) {
+        this._positionThrowWarned = true;
+        if (typeof console !== 'undefined') console.warn('[ravensight] samplePositions: getPosition threw; no sample sent (further throws are not logged)', err);
+      }
+      return false;
+    }
+    if (position === null || position === undefined) return false;
+    let x;
+    let y;
+    let level;
+    try {
+      if (typeof position === 'object') ({ x, y, level } = position);
+    } catch (_err) {
+      x = undefined;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !isNonEmptyString(level)) {
+      if (!this._positionShapeWarned) {
+        this._positionShapeWarned = true;
+        if (typeof console !== 'undefined') {
+          console.warn('[ravensight] samplePositions: getPosition must return { x, y, level } with finite numbers and a level name, or null; no sample sent (further bad positions are not logged)');
+        }
+      }
+      return false;
+    }
+    if (!this.track('rs_position', { rs_kind: 'position', rs_x: x, rs_y: y, level })) return false;
+    this._positionSamples.count += 1;
+    return true;
   }
 
   // --- Typed events -------------------------------------------------------
@@ -2507,6 +2811,7 @@ class Ravensight {
       if (!this.errorCapture.trail) this._trail.length = 0;
     }
     this._errorAnswered = true;
+    this._readPositionSampling(body);
     this._syncErrorCapture();
     // Boot errors: sent now that capture is known to be on, else already discarded.
     const held = this._bootErrors.splice(0);
@@ -2974,6 +3279,9 @@ class Ravensight {
     if (!state.image || current.status !== 'pending') return current;
     if (!state.uploaded) {
       const grant = await this._reportRequest(state, 'POST', `/reports/${encodeURIComponent(state.id)}/upload`, {});
+      // Upload host check, version 1, before any connection is opened. A
+      // refused address sends nothing. The signed address is never logged.
+      if (!isAllowedUploadUrl(grant?.url)) throw new RavensightError('Invalid upload URL.', 'invalid_upload');
       let url;
       try { url = new URL(grant.url); } catch (_) { throw new RavensightError('Invalid upload URL.', 'invalid_upload'); }
       if (url.protocol !== 'https:' || url.username || url.password || !grant.fields || typeof grant.fields !== 'object') throw new RavensightError('Invalid upload authorization.', 'invalid_upload');
@@ -2983,6 +3291,7 @@ class Ravensight {
       this._reportState(state.report);
       let response;
       sdkUploadUrls.add(url.href);
+      // redirect: 'error' never follows a redirect; a 3xx is a failed upload.
       try { response = await this._fetch(url.href, { method: 'POST', body: form, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(30000) }); }
       catch (_) { throw new RavensightError('Screenshot upload failed. Retry the same prepared report.', 'upload_failed'); }
       finally { sdkUploadUrls.delete(url.href); }
@@ -3615,6 +3924,7 @@ class Ravensight {
 
     this._disposing = true;
     this._stopTimer();
+    this._syncPositionTimer();
     this._unbindLifecycle();
     this._syncErrorCapture();
 
@@ -5201,5 +5511,8 @@ module.exports.microsFromRevenue = microsFromRevenue;
 module.exports.adFormatFrom = adFormatFrom;
 module.exports.ERROR_CAPS = ERROR_CAPS;
 module.exports.scrubText = scrubText;
+module.exports.UPLOAD_ALLOWED_HOSTS = UPLOAD_ALLOWED_HOSTS;
+module.exports.UPLOAD_LEGACY_HOST_SHA256 = UPLOAD_LEGACY_HOST_SHA256;
+module.exports.isAllowedUploadUrl = isAllowedUploadUrl;
 module.exports.SiteTracker = SiteTracker;
 module.exports.createSiteTracker = createSiteTracker;

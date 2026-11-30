@@ -14,8 +14,8 @@ function setup(t, override = () => undefined) {
       if (url.endsWith('/session')) return response({ token: 'session-one', expiresIn: 86400 }, 201);
       if (url.endsWith('/settings')) return response({ trackingEnabled: true });
       if (url.endsWith('/reports')) return response({ id: 'submission-one', status: 'pending' }, 201);
-      if (url.endsWith('/upload')) return response({ url: 'https://storage.example/upload', fields: { key: 'one', policy: 'signed' } });
-      if (url === 'https://storage.example/upload') return response(null, 204);
+      if (url.endsWith('/upload')) return response({ url: 'https://files.ravensight.io/reports/', fields: { key: 'one', policy: 'signed' } });
+      if (url === 'https://files.ravensight.io/reports/') return response(null, 204);
       if (url.endsWith('/finalize')) return response({ id: 'submission-one', status: 'processing' }, 202);
       return response({ id: 'submission-one', status: 'complete', reportId: 'report-one' });
     } });
@@ -29,7 +29,7 @@ test('screenshot is hashed, uploaded without credentials and finalized; status i
   const begin = calls.find(c => c.url.endsWith('/reports'));
   assert.equal(JSON.parse(begin.body).sha256, createHash('sha256').update(image).digest('hex'));
   assert.equal(JSON.parse(begin.body).bytes, image.length);
-  const upload = calls.find(c => c.url === 'https://storage.example/upload');
+  const upload = calls.find(c => c.url === 'https://files.ravensight.io/reports/');
   assert.equal(upload.headers, undefined); assert.equal(upload.credentials, 'omit'); assert.equal(upload.redirect, 'error');
   assert.deepEqual([...upload.body.keys()], ['key', 'policy', 'file']);
   assert.equal((await rs.getReportStatus(report)).reportId, 'report-one');
@@ -73,13 +73,49 @@ test('does not refresh a failed session or silently fall back to text', async t 
   assert.equal(calls.filter(c => c.url.endsWith('/reports')).length, 1);
 });
 test('rejects an unsafe presigned upload URL', async t => {
-  const { rs } = setup(t, url => url.endsWith('/upload') ? response({ url: 'http://storage.example/upload', fields: {} }) : undefined);
+  const { rs } = setup(t, url => url.endsWith('/upload') ? response({ url: 'http://files.ravensight.io/reports/', fields: {} }) : undefined);
   await assert.rejects(rs.submitReport(await rs.createReport({ message: 'x', screenshot: image })), { code: 'invalid_upload' });
+});
+test('a grant naming a refused upload address sends nothing and fails with invalid_upload', async t => {
+  const refused = ['https://storage.example/upload', 'https://files.ravensight.io.example.com/', 'https://files.ravensight.io:443/reports/',
+    'https://example.com@files.ravensight.io/', 'https://files.ravensight.io./reports/', 'https://a.files.ravensight.io/', 'https://fіles.ravensight.io/'];
+  for (const address of refused) {
+    const { rs, calls } = setup(t, url => url.endsWith('/upload') ? response({ url: address, fields: { key: 'one' } }) : undefined);
+    await assert.rejects(rs.submitReport(await rs.createReport({ message: 'x', screenshot: image })), { code: 'invalid_upload' }, address);
+    const apiCalls = calls.filter(c => c.url.startsWith('https://api.ravensight.io/'));
+    assert.equal(calls.length, apiCalls.length, address);
+    assert.equal(calls.some(c => c.url.endsWith('/finalize')), false, address);
+  }
+});
+test('the legacy storage host is accepted only by its digest', async t => {
+  const { rs, calls } = setup(t, url => url.endsWith('/upload') ? response({ url: 'https://legacy-store.example.net/k', fields: { key: 'one' } }) : undefined);
+  await assert.rejects(rs.submitReport(await rs.createReport({ message: 'x', screenshot: image })), { code: 'invalid_upload' });
+  assert.equal(calls.some(c => c.url.startsWith('https://legacy-store.example.net/')), false);
+});
+test('an upload answered with a redirect is a failed upload and is not followed', async t => {
+  for (const status of [301, 302, 303, 307, 308]) {
+    const { rs, calls } = setup(t, url => {
+      if (url === 'https://files.ravensight.io/reports/') return { status, headers: new Headers({ Location: 'https://example.com/elsewhere' }), text: async () => '' };
+      if (url.startsWith('https://example.com/')) return response(null, 204);
+    });
+    await assert.rejects(rs.submitReport(await rs.createReport({ message: 'x', screenshot: image })), { code: 'upload_failed' }, String(status));
+    const upload = calls.filter(c => c.url === 'https://files.ravensight.io/reports/');
+    assert.equal(upload.length, 1); assert.equal(upload[0].redirect, 'error');
+    assert.equal(calls.some(c => c.url.startsWith('https://example.com/')), false);
+    assert.equal(calls.some(c => c.url.endsWith('/finalize')), false);
+  }
+});
+test('a fetch that refuses a redirect fails the upload', async t => {
+  const { rs, calls } = setup(t, (url, init) => {
+    if (url === 'https://files.ravensight.io/reports/' && init.redirect === 'error') throw new TypeError('redirect mode is set to error');
+  });
+  await assert.rejects(rs.submitReport(await rs.createReport({ message: 'x', screenshot: image })), { code: 'upload_failed' });
+  assert.equal(calls.some(c => c.url.endsWith('/finalize')), false);
 });
 test('an upload failure is resumed using the same submission without a second reserve', async t => {
   let uploadTries = 0;
   const { rs, calls } = setup(t, url => {
-    if (url === 'https://storage.example/upload' && ++uploadTries === 1) return response(null, 503);
+    if (url === 'https://files.ravensight.io/reports/' && ++uploadTries === 1) return response(null, 503);
     if (url.endsWith('/reports/submission-one')) return response({ id: 'submission-one', status: 'pending' });
   });
   const report = await rs.createReport({ message: 'x', screenshot: image });
