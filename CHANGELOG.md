@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+* The playtest pause hook, a new entry point `ravensight/playtest-control`
+  for desktop games in Node or Electron. A Ravensight Playtest run can
+  freeze the game's clock between the playtester's decisions and run it for
+  an exact stretch of game time after each action. JavaScript has no global
+  game clock, so the game registers `setPlaytestTimeHandler(fn)` (or reads
+  `playtestTimeScale()` each frame); a game without a handler says it has no
+  pause capabilities and is played in real time as before. It starts only
+  when the runner's three playtest variables are set, never in a browser,
+  needs no ingest key, sends nothing to Ravensight, proves both sides with a
+  challenge and response that never sends the secret, and always resumes:
+  after the pause timeout, on a lost runner or on any malformed line.
+  Checked against the shared pause hook vectors and a real loopback runner.
+
 ## 0.13.0 - 2026-11-29
 
 * `samplePositions(getPosition)` and `stopSamplingPositions()`: sampled

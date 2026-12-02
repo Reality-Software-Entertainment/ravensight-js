@@ -16,6 +16,12 @@
       "require": "./dist/index.cjs",
       "default": "./src/index.js"
     },
+    "./playtest-control": {
+      "types": "./src/playtestControl.d.ts",
+      "import": "./src/playtestControl.js",
+      "require": "./dist/playtest-control.cjs",
+      "default": "./src/playtestControl.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

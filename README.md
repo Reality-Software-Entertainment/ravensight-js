@@ -1028,6 +1028,57 @@ When the playtest job has finished the server answers
 `403 playtest_job_closed` and the client stops for good. `rs.isPlaytest` says
 whether a token was found.
 
+### Pausing a desktop game between decisions (pause hook)
+
+A Ravensight Playtest run that drives a desktop game (Node, or the main
+process of an Electron app) can freeze the game's clock while the playtester
+decides, then run it for an exact stretch of game time after each action.
+JavaScript has no global game clock, so the SDK cannot pause your game by
+itself. It keeps the scale your game should run at and tells your game when
+it changes. **A game that does not register a handler is not paused**: it is
+played in real time, exactly as before.
+
+```js
+import { setPlaytestTimeHandler, startPlaytestControl, playtestTimeScale } from 'ravensight/playtest-control';
+
+// Register first, then start once at startup.
+setPlaytestTimeHandler((scale) => {
+  game.timeScale = scale; // 0 paused, below 1 slowed, 1 normal
+  return true;            // false refuses the change
+});
+await startPlaytestControl();
+
+// Or read it each frame instead of keeping your own copy:
+const dt = realDt * playtestTimeScale();
+```
+
+* It starts only when the playtest runner launched the game with
+  `RAVENSIGHT_PLAYTEST_CONTROL`, `RAVENSIGHT_PLAYTEST_TOKEN` and
+  `RAVENSIGHT_PLAYTEST_RUN_ID` in its environment, on Windows, macOS or Linux.
+  A player's build never has them, so `startPlaytestControl()` does nothing
+  and resolves `false`. In a browser it never starts. Command line arguments
+  never turn it on. `startPlaytestControl({ playtestControl: false })`
+  switches it off.
+* It needs no ingest key and sends nothing to Ravensight. It talks only to
+  the runner on `127.0.0.1`. Both sides prove they hold a secret the runner
+  put in the game's environment; the secret itself never crosses the
+  connection, and the game obeys nothing until the runner has proved it.
+* A pause always ends: with no word from the runner for 30 seconds (or the
+  timeout the runner asked for) the game resumes by itself. If the runner
+  goes away, or sends anything malformed, the game resumes at once and the
+  hook stays off for the rest of the process.
+* The runner can never speed your game up past a scale of 1.
+* The handler runs on the main thread. If it returns `false` or throws, the
+  runner is told the change was refused and the scale stays as it was.
+  `setPlaytestTimeHandler(fn, true)` tells the report nothing in your game
+  runs on real time while paused (the default says some of it may).
+* The SDK measures game time with its own 16 ms timer. A game with its own
+  loop can report each frame instead with `playtestFrame(realMs, gameMs?)`;
+  the first call stops the timer.
+* The entry point is `ravensight/playtest-control` (ESM, with a CommonJS
+  build for `require`). The main `ravensight` module does not load it, and
+  it loads the system network and crypto modules only when it starts.
+
 ## What the dashboard does with your events
 
 Some event names and fields have meaning on the dashboard, for example which
@@ -1044,7 +1095,8 @@ npm test        # node --test, no dependencies
 
 There is no bundler. `src/index.js` is the source of truth and
 `scripts/build-cjs.mjs` strips its `export` keywords and appends a CommonJS
-footer to produce `dist/index.cjs`.
+footer to produce `dist/index.cjs`. The pause hook entry point,
+`src/playtestControl.js`, becomes `dist/playtest-control.cjs` the same way.
 
 ## License
 
