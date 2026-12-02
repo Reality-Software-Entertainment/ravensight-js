@@ -17,6 +17,14 @@
 * Pause hook: a timed out pause and a lost runner now end the pause even
   when the game's handler refuses or throws; the `auto_resumed` notice says
   `handler_refused`. A game without a handler sends `pause_mode: "none"`.
+* Pause hook: an opt-in 3D view for the playtest. `setPlaytestViewProvider(fn)`
+  registers a function that returns the camera, the player and the level
+  bounds in metres with Y up (or `null` for no view right now). With a time
+  handler the hello offers `view3d`, and a `state` request with
+  `view3d: true` answers the view, checked, rounded and capped, or `null`
+  when the provider has none or throws. Read only by the local runner that
+  launched the game; nothing is sent to Ravensight. Checked against the
+  `view3d` section of the shared pause hook vectors.
 
 ## 0.13.0 - 2026-11-29
 

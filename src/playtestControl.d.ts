@@ -29,13 +29,38 @@ export interface StartPlaytestControlOptions {
 export function playtestTimeScale(): number;
 /** The game's handler: apply the scale (0 paused) and return true, or return false to refuse. */
 export function setPlaytestTimeHandler(handler: ((scale: number) => boolean) | null, unscaledTimeStops?: boolean): void;
+/** A 3D vector in metres with Y up: [x, y, z]. */
+export type PlaytestVec3 = [number, number, number];
+
+/** The 3D view a game gives the playtest runner (contract section 9). */
+export interface PlaytestView3d {
+  camera: { position: PlaytestVec3; forward: PlaytestVec3; up: PlaytestVec3; obstructed: boolean; obstructed_by?: string };
+  player?: { name: string; position: PlaytestVec3; velocity: PlaytestVec3; grounded: boolean; against_wall: boolean } | null;
+  world?: { min: PlaytestVec3; max: PlaytestVec3 } | null;
+  game_paused: boolean;
+}
+
+/**
+ * Registers the game's 3D view provider, or clears it with null. Opt-in; it
+ * returns the view right now, or null for no 3D view. Read only by the local
+ * runner that launched the game; nothing is sent to Ravensight.
+ */
+export function setPlaytestViewProvider(provider: (() => PlaytestView3d | null | undefined) | null | undefined): void;
+
+/** The 3D view's limits (vectors view3d.limits). */
+export const VIEW3D_LIMITS: Readonly<{ maxBytes: 4096; maxNameChars: 64; maxAbs: 1000000; minDirectionLength: 0.000001; decimals: 3 }>;
+/** Checks, rounds and caps a view as it is sent; null when there is none to send. */
+export function encodeView3d(raw: unknown): PlaytestView3d | null;
+/** The hello's capabilities with "view3d" after "state" when the view is offered and the hook can pause. */
+export function helloCapabilities(mode: { pause_mode: string; capabilities: string[] }, options?: { view3d?: boolean }): string[];
+
 /** Starts the hook when the playtest runner launched this game. Resolves true when it started. */
 export function startPlaytestControl(options?: StartPlaytestControlOptions): Promise<boolean>;
 /** Optional: report each frame from the game's own loop. The first call stops the SDK's timer. */
 export function playtestFrame(realMs: number, scaledMs?: number): void;
 /** Closes the channel for good; the game's clock comes back. */
 export function stopPlaytestControl(): void;
-export function playtestControlStatus(): { active: boolean; authenticated: boolean; hooked: boolean; scale: number };
+export function playtestControlStatus(): { active: boolean; authenticated: boolean; hooked: boolean; view3d: boolean; scale: number };
 
 export function parseControlString(value: unknown): { port: number; nonce: string } | null;
 export function isHex64(value: unknown): boolean;
@@ -58,13 +83,15 @@ export function helloMode(hooked: boolean, unscaledTimeStops?: boolean): {
 export interface TimeCore {
   state(): PlaytestState;
   engineScale(): number;
+  setView(provider: (() => unknown) | null): void;
+  hasView(): boolean;
   busy(): boolean;
   take(): object[];
   handle(request: unknown): object | null;
   frame(realMs: number, scaledMs?: number): void;
   disconnect(): void;
 }
-export function createTimeCore(options?: { initialScale?: number; apply?: ((scale: number) => boolean) | null }): TimeCore;
+export function createTimeCore(options?: { initialScale?: number; apply?: ((scale: number) => boolean) | null; view?: (() => unknown) | null }): TimeCore;
 
 export interface PlaytestSocket {
   write(text: string): unknown;

@@ -202,13 +202,101 @@ export function helloMode(hooked, unscaledTimeStops = false) {
 }
 
 /**
+ * The 3D view's limits (contract section 9, vectors view3d.limits).
+ */
+export const VIEW3D_LIMITS = Object.freeze({
+  maxBytes: 4096,
+  maxNameChars: 64,
+  maxAbs: 1000000,
+  minDirectionLength: 0.000001,
+  decimals: 3,
+});
+
+/**
+ * The hello's capabilities with the 3D view (contract section 9, vectors
+ * view3d.hello): "view3d" after "state" only when the game can answer it and
+ * the hook can pause. A pause_mode "none" hello lists nothing.
+ */
+export function helloCapabilities(mode, { view3d = false } = {}) {
+  if (!mode || mode.pause_mode === 'none' || !view3d) return mode ? mode.capabilities.slice() : [];
+  return [...mode.capabilities, 'view3d'];
+}
+
+// Vectors spell NaN and the infinities as strings inside a view.
+const numberOf = (value) => (value === 'NaN' ? NaN : value === 'Infinity' ? Infinity : value === '-Infinity' ? -Infinity : value);
+/** Rounded to 3 decimals, half away from zero, never -0. */
+const round3 = (value) => (Math.sign(value) * Math.round(Math.abs(value) * 1000)) / 1000 || 0;
+const utf8Bytes = (text) => new TextEncoder().encode(text).length;
+
+/**
+ * What the SDK sends for the view the game gave (contract section 9, "What
+ * an SDK sends"; vectors view3d.encode). `raw` has the wire's keys (camera,
+ * player, world, game_paused) with any numbers and names. Returns the view
+ * to send, or null when there is none to send: no camera, a number that is
+ * not finite or above 1,000,000 in size, a vector that is not 3 numbers, a
+ * zero direction, or more than 4,096 bytes as JSON.
+ */
+export function encodeView3d(raw) {
+  if (!isObj(raw) || !isObj(raw.camera)) return null;
+  let bad = false;
+  const vec = (value) => {
+    if (!Array.isArray(value) || value.length !== 3) { bad = true; return [0, 0, 0]; }
+    const v = value.map(numberOf);
+    if (v.some((n) => typeof n !== 'number' || !Number.isFinite(n) || Math.abs(n) > VIEW3D_LIMITS.maxAbs)) bad = true;
+    return v;
+  };
+  const unit = (value) => {
+    const v = vec(value);
+    const length = Math.hypot(v[0], v[1], v[2]);
+    if (bad || !(length >= VIEW3D_LIMITS.minDirectionLength)) { bad = true; return [0, 0, 0]; }
+    return v.map((n) => round3(n / length));
+  };
+  const name = (value) => {
+    const text = typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
+    // eslint-disable-next-line no-control-regex
+    return Array.from(text.replace(/[\u0000-\u001f\u007f]/g, '')).slice(0, VIEW3D_LIMITS.maxNameChars).join('');
+  };
+  const c = raw.camera;
+  const camera = { position: vec(c.position).map(round3), forward: unit(c.forward), up: unit(c.up), obstructed: c.obstructed === true };
+  if (camera.obstructed) {
+    const by = name(c.obstructed_by);
+    if (by) camera.obstructed_by = by;
+  }
+  const out = { camera };
+  if (isObj(raw.player)) {
+    const p = raw.player;
+    out.player = {
+      name: name(p.name) || 'player',
+      position: vec(p.position).map(round3),
+      velocity: vec(p.velocity).map(round3),
+      grounded: p.grounded === true,
+      against_wall: p.against_wall === true,
+    };
+  }
+  if (isObj(raw.world)) {
+    const min = vec(raw.world.min).map(round3);
+    const max = vec(raw.world.max).map(round3);
+    if (min.every((n, i) => n <= max[i])) out.world = { min, max };
+  }
+  out.game_paused = raw.game_paused === true;
+  if (bad) return null;
+  if (utf8Bytes(JSON.stringify(out)) > VIEW3D_LIMITS.maxBytes) return null;
+  return out;
+}
+
+/**
  * The engine neutral state machine. `apply(scale)` gets the scale the game
  * should run at (0 paused) whenever it changes and returns false (or throws)
  * to refuse it; a refused request answers -32000 and changes nothing. The
  * watchdog and a lost runner are the exception: they ask once and resume
  * whatever the handler answers (contract section 4, rules 1 and 2).
+ *
+ * `view`, when given, is the game's 3D view provider (contract section 9):
+ * a `state` request with `view3d: true` adds its encoded answer, or null
+ * when it returns nothing, throws or cannot be sent. `setView(fn)` changes it.
  */
-export function createTimeCore({ initialScale = 1, apply = null } = {}) {
+export function createTimeCore({ initialScale = 1, apply = null, view = null } = {}) {
+  let viewProvider = typeof view === 'function' ? view : null;
   let paused = false;
   let scale = initialScale;
   let clock = 0;
@@ -259,6 +347,9 @@ export function createTimeCore({ initialScale = 1, apply = null } = {}) {
   return {
     state,
     engineScale,
+    /** Sets or clears (null) the 3D view provider. */
+    setView(fn) { viewProvider = typeof fn === 'function' ? fn : null; },
+    hasView: () => viewProvider !== null,
     busy: () => advance !== null,
     take: () => out.splice(0),
     /** Answers one request, or returns null when the answer is deferred (advance). */
@@ -297,9 +388,20 @@ export function createTimeCore({ initialScale = 1, apply = null } = {}) {
           advance = { id, ms, timeoutMs: t, startClock: clock, startReal: realNow, guard: ms / scale + LIMITS.guardExtra };
           return null;
         }
-        case 'state':
+        case 'state': {
+          if (params.view3d !== undefined && typeof params.view3d !== 'boolean') return error(id, -32602, 'view3d must be true or false');
           if (paused && watchdogAt !== null) arm(timeoutMs);
-          return ok(id);
+          const result = state();
+          // The 3D view (section 9): only from a game with a view provider; a provider that fails answers null.
+          if (params.view3d === true && viewProvider) {
+            let raw = null;
+            try { raw = viewProvider(); } catch (_err) { raw = null; }
+            let encoded = null;
+            try { encoded = encodeView3d(raw); } catch (_err) { encoded = null; }
+            result.view3d = encoded;
+          }
+          return { jsonrpc: '2.0', id, result };
+        }
         default:
           return error(id, -32601, 'unknown method');
       }
@@ -466,6 +568,7 @@ function defaultSchedule(fn, ms) {
 // The process wide channel. There is one game clock per process.
 let handler = null;
 let unscaledStops = false;
+let viewProvider = null;
 let core = null;
 let channel = null;
 let frameTimer = null;
@@ -494,6 +597,30 @@ export function setPlaytestTimeHandler(fn, unscaledTimeStops = false) {
 }
 
 /**
+ * Registers the game's 3D view provider (contract section 9), or clears it
+ * with null. Opt-in: without one the runner reads no 3D view. Register it
+ * before startPlaytestControl() so the hello offers the view; the hello
+ * offers it only when a time handler is registered too.
+ *
+ * The provider returns the view the player sees right now, in metres with Y
+ * up, as a plain object with the wire's keys:
+ *   { camera: { position: [x, y, z], forward: [x, y, z], up: [x, y, z],
+ *               obstructed: boolean, obstructed_by?: string },
+ *     player?: { name: string, position: [x, y, z], velocity: [x, y, z],
+ *                grounded: boolean, against_wall: boolean },
+ *     world?: { min: [x, y, z], max: [x, y, z] },
+ *     game_paused: boolean }
+ * or null when there is no 3D view right now. The SDK checks, rounds and
+ * caps it before it is sent; a provider that throws answers no view. It is
+ * called only when the local runner that launched the game asks, and the
+ * view never goes to Ravensight.
+ */
+export function setPlaytestViewProvider(fn) {
+  viewProvider = typeof fn === 'function' ? fn : null;
+  if (core) core.setView(viewProvider);
+}
+
+/**
  * Starts the channel when, and only when, the playtest runner launched this
  * game (contract section 1). Returns true when it started. Safe to call in a
  * browser or a player's build: it does nothing there.
@@ -517,7 +644,7 @@ export async function startPlaytestControl(options = {}) {
   }
   if (channel) return false;
   const runId = String(env.RAVENSIGHT_PLAYTEST_RUN_ID);
-  core = createTimeCore({ initialScale: 1, apply: (scale) => (handler ? handler(scale) === true : true) });
+  core = createTimeCore({ initialScale: 1, apply: (scale) => (handler ? handler(scale) === true : true), view: viewProvider });
   const hello = (gameChallenge) => {
     const mode = helloMode(Boolean(handler), unscaledStops);
     const state = core.state();
@@ -532,7 +659,7 @@ export async function startPlaytestControl(options = {}) {
         sdk: 'js',
         sdk_version: typeof options.sdkVersion === 'string' ? options.sdkVersion : VERSION,
         engine: typeof options.engine === 'string' ? options.engine.slice(0, 64) : nodeEngine(),
-        capabilities: mode.capabilities,
+        capabilities: helloCapabilities(mode, { view3d: viewProvider !== null }),
         pause_mode: mode.pause_mode,
         unscaled_time: mode.unscaled_time,
         clock_ms: state.clock_ms,
@@ -590,6 +717,7 @@ export function playtestControlStatus() {
     active: Boolean(channel && !channel.closed),
     authenticated: Boolean(channel && channel.authenticated),
     hooked: Boolean(handler),
+    view3d: viewProvider !== null,
     scale: playtestTimeScale(),
   };
 }

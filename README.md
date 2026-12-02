@@ -1087,6 +1087,52 @@ const dt = realDt * playtestTimeScale();
   build for `require`). The main `ravensight` module does not load it, and
   it loads the system network and crypto modules only when it starts.
 
+#### 3D view for the playtest
+
+A 3D game can also tell the runner where its camera and player are, so the
+playtest can spot a player stuck on the level, falling out of the world, a
+camera inside a wall or upside down, and moves that get nowhere. It is
+opt-in: register a view provider before `startPlaytestControl()`. The view
+is offered only together with a time handler.
+
+```js
+import { setPlaytestViewProvider } from 'ravensight/playtest-control';
+
+setPlaytestViewProvider(() => {
+  if (!game.camera) return null; // no 3D view right now (a menu, a loading screen)
+  return {
+    camera: {
+      position: game.camera.position,   // [x, y, z]
+      forward: game.camera.forward,     // any length, sent as unit length
+      up: game.camera.up,
+      obstructed: game.camera.insideWall,
+      obstructed_by: 'Wall_03',         // optional, only when obstructed
+    },
+    player: {                           // optional
+      name: 'Player',
+      position: game.player.position,
+      velocity: game.player.velocity,   // metres per second
+      grounded: game.player.onFloor,
+      against_wall: game.player.hitWall,
+    },
+    world: { min: [-30, -1, -30], max: [30, 12, 30] }, // optional level bounds
+    game_paused: game.menuOpen,         // your own pause menu
+  };
+});
+```
+
+* Units are metres and Y is up. Vectors are `[x, y, z]` arrays.
+* The SDK rounds every number to 3 decimals, scales `forward` and `up` to
+  unit length, strips control characters from names and cuts them to 64
+  characters. A view with no camera, a number that is not finite, a
+  coordinate above 1,000,000, a zero direction or more than 4 KB is sent as
+  no view.
+* Return `null` when there is no 3D view right now. A provider that throws
+  answers no view; it never breaks the pause hook.
+* Your provider is called only when the local runner that launched the game
+  asks for it, never on its own. The view is read on that machine and is
+  never sent to Ravensight. `setPlaytestViewProvider(null)` clears it.
+
 ## What the dashboard does with your events
 
 Some event names and fields have meaning on the dashboard, for example which
