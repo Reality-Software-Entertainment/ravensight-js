@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+* Pause hook: game frames for the playtest. `setPlaytestFrameProvider(fn)`
+  registers a function that returns the game's current frame as a PNG
+  (`{ width, height, png }`, or `null`), at once or as a promise, for
+  example from Electron's `webContents.capturePage()`. With a time handler
+  the hello offers `frame`, and the runner sees the game through those
+  frames, sent in pieces of 36,864 bytes, so it needs no screen capture
+  permission. A provider that gives nothing, throws, gives an image over the
+  limits or nothing within 2,000 ms answers no frame. Read only by the local
+  runner; nothing is sent to Ravensight. Checked against the `frame`
+  section of the shared pause hook vectors.
 * Playtest 3D view in the browser: on a page the playtest runner marked as a
   playtest (`window.__RAVENSIGHT_PLAYTEST__` is an object), the view
   provider registered with `setPlaytestViewProvider(fn)` is published as

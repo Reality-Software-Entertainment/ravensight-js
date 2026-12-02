@@ -217,10 +217,74 @@ const VIEW3D_LIMITS = Object.freeze({
  * view3d.hello): "view3d" after "state" only when the game can answer it and
  * the hook can pause. A pause_mode "none" hello lists nothing.
  */
-function helloCapabilities(mode, { view3d = false } = {}) {
-  if (!mode || mode.pause_mode === 'none' || !view3d) return mode ? mode.capabilities.slice() : [];
-  return [...mode.capabilities, 'view3d'];
+function helloCapabilities(mode, { view3d = false, frame = false } = {}) {
+  if (!mode) return [];
+  if (mode.pause_mode === 'none') return mode.capabilities.slice();
+  const out = mode.capabilities.slice();
+  if (view3d) out.push('view3d');
+  // Game frames (section 11, vectors frame.hello): always last.
+  if (frame) out.push('frame');
+  return out;
 }
+
+/**
+ * Game frames' limits (contract section 11, vectors frame.limits): the chunk
+ * size, the largest PNG, the largest side and the capture guard in real ms.
+ */
+const FRAME_LIMITS = Object.freeze({
+  chunkBytes: 36864,
+  maxBytes: 16777216,
+  maxSide: 16384,
+  captureGuardMs: 2000,
+});
+
+const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/**
+ * Standard base64 (RFC 4648, `+` and `/`, padded) of bytes[start..end), in
+ * plain script so the hook needs no Buffer (vectors frame.base64).
+ */
+function base64Encode(bytes, start = 0, end = bytes.length) {
+  const parts = [];
+  let line = '';
+  let i = start;
+  for (; i + 2 < end; i += 3) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    line += BASE64[(n >> 18) & 63] + BASE64[(n >> 12) & 63] + BASE64[(n >> 6) & 63] + BASE64[n & 63];
+    if (line.length >= 8192) { parts.push(line); line = ''; }
+  }
+  const left = end - i;
+  if (left === 1) {
+    const n = bytes[i] << 16;
+    line += BASE64[(n >> 18) & 63] + BASE64[(n >> 12) & 63] + '==';
+  } else if (left === 2) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
+    line += BASE64[(n >> 18) & 63] + BASE64[(n >> 12) & 63] + BASE64[(n >> 6) & 63] + '=';
+  }
+  parts.push(line);
+  return parts.join('');
+}
+
+/**
+ * The frame the SDK may keep from what a provider gave (contract section
+ * 11): `{ width, height, png }` with integer sides of 1 to 16,384 and `png`
+ * a Uint8Array (a Node Buffer is one) or an ArrayBuffer of 1 to 16,777,216
+ * bytes. The bytes are copied, so the game may reuse its buffer. Anything
+ * else is null (no frame).
+ */
+function frameFromProvider(raw) {
+  if (!isObj(raw)) return null;
+  const { width, height } = raw;
+  const sideOk = (n) => isInt(n) && n >= 1 && n <= FRAME_LIMITS.maxSide;
+  if (!sideOk(width) || !sideOk(height)) return null;
+  let png = raw.png;
+  if (png instanceof ArrayBuffer) png = new Uint8Array(png);
+  if (!(png instanceof Uint8Array)) return null;
+  if (png.length < 1 || png.length > FRAME_LIMITS.maxBytes) return null;
+  return { width, height, png: new Uint8Array(png) };
+}
+
+const isThenable = (v) => v !== null && (typeof v === 'object' || typeof v === 'function') && typeof v.then === 'function';
 
 // Vectors spell NaN and the infinities as strings inside a view.
 const numberOf = (value) => (value === 'NaN' ? NaN : value === 'Infinity' ? Infinity : value === '-Infinity' ? -Infinity : value);
@@ -339,9 +403,19 @@ function publishWebView3d(win, getProvider) {
  * `view`, when given, is the game's 3D view provider (contract section 9):
  * a `state` request with `view3d: true` adds its encoded answer, or null
  * when it returns nothing, throws or cannot be sent. `setView(fn)` changes it.
+ *
+ * `frame`, when given, is the game's frame provider (contract section 11):
+ * it returns `{ width, height, png }` or null, at once or as a promise. A
+ * capture is deferred like `advance` until the frame arrives or 2,000 ms of
+ * real time pass. Without one, `frame` is an unknown method. `setFrame(fn)`
+ * changes it.
  */
-function createTimeCore({ initialScale = 1, apply = null, view = null } = {}) {
+function createTimeCore({ initialScale = 1, apply = null, view = null, frame = null } = {}) {
   let viewProvider = typeof view === 'function' ? view : null;
+  let frameProvider = typeof frame === 'function' ? frame : null;
+  let capture = null;
+  let current = null;
+  let frameId = 0;
   let paused = false;
   let scale = initialScale;
   let clock = 0;
@@ -380,6 +454,63 @@ function createTimeCore({ initialScale = 1, apply = null, view = null } = {}) {
     if (!isInt(t) || t < LIMITS.timeoutMin || t > LIMITS.timeoutMax) return error(id, -32602, 'timeout_ms out of range');
     return t;
   };
+  // {id, offset, data} of the current frame from `offset` (width, height and bytes too for a capture).
+  const frameChunk = (offset, withSize) => {
+    const f = { id: frameId };
+    if (withSize) Object.assign(f, { width: current.width, height: current.height, bytes: current.png.length });
+    f.offset = offset;
+    f.data = base64Encode(current.png, offset, Math.min(current.png.length, offset + FRAME_LIMITS.chunkBytes));
+    return f;
+  };
+  // A capture's answer: a frame in limits becomes the current one, anything else is frame null and changes nothing.
+  const captureAnswer = (id, raw) => {
+    let image = null;
+    try { image = frameFromProvider(raw); } catch (_err) { image = null; }
+    const result = state();
+    if (image) {
+      current = image;
+      frameId += 1;
+      result.frame = frameChunk(0, true);
+    } else {
+      result.frame = null;
+    }
+    return { jsonrpc: '2.0', id, result };
+  };
+  function finishCapture(raw) {
+    const done = capture;
+    capture = null;
+    done.slot.open = false;
+    out.push(captureAnswer(done.id, raw));
+  }
+  function handleFrame(id, params) {
+    const hasId = params.id !== undefined;
+    const hasOffset = params.offset !== undefined;
+    if (hasId || hasOffset) {
+      const n = params.id;
+      const k = params.offset;
+      if (!hasId || !hasOffset || !isInt(n) || !isInt(k) || frameId === 0 || n !== frameId || k < 0 || k >= current.png.length) {
+        return error(id, -32602, 'id must be the current frame and offset inside it');
+      }
+      if (paused && watchdogAt !== null) arm(timeoutMs);
+      const result = state();
+      result.frame = frameChunk(k, false);
+      return { jsonrpc: '2.0', id, result };
+    }
+    if (paused && watchdogAt !== null) arm(timeoutMs);
+    let raw;
+    try { raw = frameProvider(); } catch (_err) { return captureAnswer(id, null); }
+    if (!isThenable(raw)) return captureAnswer(id, raw);
+    // Later: held like advance until the promise settles or the guard runs out (checked each frame).
+    const slot = { open: true, delivered: false, image: null };
+    const deliver = (value) => {
+      if (!slot.open || slot.delivered) return;
+      slot.delivered = true;
+      slot.image = value;
+    };
+    try { raw.then(deliver, () => deliver(null)); } catch (_err) { return captureAnswer(id, null); }
+    capture = { id, startReal: realNow, slot };
+    return null;
+  }
   function finishAdvance(cutShort) {
     const done = advance;
     advance = null;
@@ -395,7 +526,12 @@ function createTimeCore({ initialScale = 1, apply = null, view = null } = {}) {
     /** Sets or clears (null) the 3D view provider. */
     setView(fn) { viewProvider = typeof fn === 'function' ? fn : null; },
     hasView: () => viewProvider !== null,
-    busy: () => advance !== null,
+    /** Sets or clears (null) the frame provider; a capture already waiting still finishes. */
+    setFrame(fn) { frameProvider = typeof fn === 'function' ? fn : null; },
+    hasFrame: () => frameProvider !== null,
+    /** The id of the frame kept for chunks, 0 before the first capture. */
+    currentFrameId: () => frameId,
+    busy: () => advance !== null || capture !== null,
     take: () => out.splice(0),
     /** Answers one request, or returns null when the answer is deferred (advance). */
     handle(request) {
@@ -447,6 +583,10 @@ function createTimeCore({ initialScale = 1, apply = null, view = null } = {}) {
           }
           return { jsonrpc: '2.0', id, result };
         }
+        case 'frame':
+          // Game frames (section 11): only from a game with a frame provider.
+          if (!frameProvider) return error(id, -32601, 'unknown method');
+          return handleFrame(id, params);
         default:
           return error(id, -32601, 'unknown method');
       }
@@ -459,7 +599,13 @@ function createTimeCore({ initialScale = 1, apply = null, view = null } = {}) {
       if (advance) {
         if (clock - advance.startClock >= advance.ms) finishAdvance(false);
         else if (realNow - advance.startReal >= advance.guard) finishAdvance(true);
-      } else if (paused && watchdogAt !== null && realNow >= watchdogAt) {
+        return;
+      }
+      if (capture) {
+        if (capture.slot.delivered) finishCapture(capture.slot.image);
+        else if (realNow - capture.startReal >= FRAME_LIMITS.captureGuardMs) finishCapture(null);
+      }
+      if (paused && watchdogAt !== null && realNow >= watchdogAt) {
         const refused = forceRun(scale);
         watchdogAt = null;
         out.push({ jsonrpc: '2.0', method: 'auto_resumed', params: { reason: 'timeout', clock_ms: clock, handler_refused: refused } });
@@ -468,6 +614,7 @@ function createTimeCore({ initialScale = 1, apply = null, view = null } = {}) {
     /** The runner is gone: the game's own clock comes back. */
     disconnect() {
       advance = null;
+      if (capture) { capture.slot.open = false; capture = null; }
       watchdogAt = null;
       forceRun(initialScale);
     },
@@ -614,6 +761,7 @@ function defaultSchedule(fn, ms) {
 let handler = null;
 let unscaledStops = false;
 let viewProvider = null;
+let frameProvider = null;
 let core = null;
 let channel = null;
 let frameTimer = null;
@@ -672,6 +820,33 @@ function setPlaytestViewProvider(fn) {
 }
 
 /**
+ * Registers the game's frame provider (contract section 11), or clears it
+ * with null. Opt-in: with one, the playtest runner sees the game through the
+ * PNGs the game takes itself, so it needs no permission to capture the
+ * screen. Register it before startPlaytestControl() so the hello offers
+ * frames; the hello offers them only when a time handler is registered too.
+ *
+ * The provider takes the whole drawable area of the game's window, at its
+ * pixel size, and returns `{ width, height, png }` (the PNG's own size and
+ * its bytes as a Uint8Array, a Buffer or an ArrayBuffer), or null when it
+ * has no frame. It may return a promise for that. In Electron:
+ *
+ *   setPlaytestFrameProvider(async () => {
+ *     const png = (await win.webContents.capturePage()).toPNG();
+ *     return { width: png.readUInt32BE(16), height: png.readUInt32BE(20), png };
+ *   });
+ *
+ * The SDK sends no frame when the provider gives nothing, throws or rejects,
+ * gives a side outside 1 to 16,384 or more than 16,777,216 bytes, or has not
+ * answered within 2,000 ms of real time. It is called only when the local
+ * runner that launched the game asks, and frames never go to Ravensight.
+ */
+function setPlaytestFrameProvider(fn) {
+  frameProvider = typeof fn === 'function' ? fn : null;
+  if (core) core.setFrame(frameProvider);
+}
+
+/**
  * Starts the channel when, and only when, the playtest runner launched this
  * game (contract section 1). Returns true when it started. Safe to call in a
  * browser or a player's build: it does nothing there.
@@ -695,7 +870,7 @@ async function startPlaytestControl(options = {}) {
   }
   if (channel) return false;
   const runId = String(env.RAVENSIGHT_PLAYTEST_RUN_ID);
-  core = createTimeCore({ initialScale: 1, apply: (scale) => (handler ? handler(scale) === true : true), view: viewProvider });
+  core = createTimeCore({ initialScale: 1, apply: (scale) => (handler ? handler(scale) === true : true), view: viewProvider, frame: frameProvider });
   const hello = (gameChallenge) => {
     const mode = helloMode(Boolean(handler), unscaledStops);
     const state = core.state();
@@ -710,7 +885,7 @@ async function startPlaytestControl(options = {}) {
         sdk: 'js',
         sdk_version: typeof options.sdkVersion === 'string' ? options.sdkVersion : VERSION,
         engine: typeof options.engine === 'string' ? options.engine.slice(0, 64) : nodeEngine(),
-        capabilities: helloCapabilities(mode, { view3d: viewProvider !== null }),
+        capabilities: helloCapabilities(mode, { view3d: viewProvider !== null, frame: frameProvider !== null }),
         pause_mode: mode.pause_mode,
         unscaled_time: mode.unscaled_time,
         clock_ms: state.clock_ms,
@@ -769,6 +944,7 @@ function playtestControlStatus() {
     authenticated: Boolean(channel && channel.authenticated),
     hooked: Boolean(handler),
     view3d: viewProvider !== null,
+    frames: frameProvider !== null,
     scale: playtestTimeScale(),
   };
 }
@@ -803,6 +979,9 @@ module.exports.shouldActivate = shouldActivate;
 module.exports.helloMode = helloMode;
 module.exports.VIEW3D_LIMITS = VIEW3D_LIMITS;
 module.exports.helloCapabilities = helloCapabilities;
+module.exports.FRAME_LIMITS = FRAME_LIMITS;
+module.exports.base64Encode = base64Encode;
+module.exports.frameFromProvider = frameFromProvider;
 module.exports.encodeView3d = encodeView3d;
 module.exports.WEB_VIEW3D_GLOBAL = WEB_VIEW3D_GLOBAL;
 module.exports.WEB_PLAYTEST_MARKER = WEB_PLAYTEST_MARKER;
@@ -813,6 +992,7 @@ module.exports.createChannel = createChannel;
 module.exports.playtestTimeScale = playtestTimeScale;
 module.exports.setPlaytestTimeHandler = setPlaytestTimeHandler;
 module.exports.setPlaytestViewProvider = setPlaytestViewProvider;
+module.exports.setPlaytestFrameProvider = setPlaytestFrameProvider;
 module.exports.startPlaytestControl = startPlaytestControl;
 module.exports.playtestFrame = playtestFrame;
 module.exports.stopPlaytestControl = stopPlaytestControl;

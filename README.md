@@ -1139,6 +1139,46 @@ setPlaytestViewProvider(() => {
   never marked, so for players nothing is published and nothing is read.
   A three.js or Babylon game is measured without it.
 
+#### Game frames for the playtest
+
+The playtest runner has to see your game. It can take a screenshot of the
+window, but on some systems that needs a permission the person running the
+playtest may not have given. A desktop game can hand the runner its own
+frames instead: register a frame provider next to the time handler, before
+`startPlaytestControl()`. Frames are offered only together with a time
+handler.
+
+The provider returns `{ width, height, png }`: the PNG's own size in pixels
+and its bytes (a `Uint8Array`, a Node `Buffer` or an `ArrayBuffer`), or
+`null` when it has no frame. It may return a promise for that, so an async
+function works. In Electron, capture the game window's page:
+
+```js
+import { setPlaytestFrameProvider } from 'ravensight/playtest-control';
+
+setPlaytestFrameProvider(async () => {
+  const png = (await win.webContents.capturePage()).toPNG();
+  // The PNG's own size, read from its header (pixels, not window points).
+  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20), png };
+});
+```
+
+* The SDK does not depend on Electron. Any code that gives a PNG of the
+  whole drawable area, at its pixel size, as the player sees it, works: a
+  canvas in a headless renderer, a native addon, your own engine.
+* Your game keeps drawing while the runner holds it paused, so frames work
+  while paused, and taking one does not run game time or change the pause.
+* The SDK sends no frame when the provider returns nothing, throws or
+  rejects, gives a side outside 1 to 16,384 pixels, no bytes or more than
+  16,777,216 bytes, or has not answered within 2,000 ms. An answer that
+  comes after that is ignored.
+* Your provider is called only when the local runner that launched the game
+  asks for a frame. The runner reads it on that machine over the same
+  loopback channel, in pieces of 36,864 bytes. Nothing is sent to
+  Ravensight. `setPlaytestFrameProvider(null)` clears it.
+* This is for desktop games on the pause hook. A browser game needs nothing:
+  the runner reads the page itself.
+
 ## What the dashboard does with your events
 
 Some event names and fields have meaning on the dashboard, for example which

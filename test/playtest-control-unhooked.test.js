@@ -6,11 +6,13 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { randomBytes } from 'node:crypto';
 
-import { startPlaytestControl, stopPlaytestControl, playtestTimeScale, setPlaytestViewProvider } from '../src/playtestControl.js';
+import { startPlaytestControl, stopPlaytestControl, playtestTimeScale, setPlaytestViewProvider, setPlaytestFrameProvider } from '../src/playtestControl.js';
 
 test('without a handler the hello advertises nothing and claims no pause mode', async () => {
   // A 3D view provider alone is not offered (vectors view3d.hello, code first, no handler).
   setPlaytestViewProvider(() => null);
+  // Nor a frame provider alone (vectors frame.hello, code first, no handler).
+  setPlaytestFrameProvider(() => null);
   const nonce = randomBytes(32).toString('hex');
   let server;
   const hello = await new Promise((resolve, reject) => {

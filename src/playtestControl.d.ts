@@ -47,6 +47,29 @@ export interface PlaytestView3d {
  */
 export function setPlaytestViewProvider(provider: (() => PlaytestView3d | null | undefined) | null | undefined): void;
 
+/** A frame the game gives the playtest runner (contract section 11): the PNG's own size and its bytes. */
+export interface PlaytestFrame {
+  width: number;
+  height: number;
+  png: Uint8Array | ArrayBuffer;
+}
+export type PlaytestFrameProvider = () => PlaytestFrame | null | undefined | PromiseLike<PlaytestFrame | null | undefined>;
+
+/**
+ * Registers the game's frame provider, or clears it with null. Opt-in; it
+ * returns the whole drawable area as a PNG, at once or as a promise, or null
+ * for no frame. Read only by the local runner that launched the game;
+ * nothing is sent to Ravensight.
+ */
+export function setPlaytestFrameProvider(provider: PlaytestFrameProvider | null | undefined): void;
+
+/** Game frames' limits (vectors frame.limits). */
+export const FRAME_LIMITS: Readonly<{ chunkBytes: 36864; maxBytes: 16777216; maxSide: 16384; captureGuardMs: 2000 }>;
+/** Standard padded base64 of bytes[start..end). */
+export function base64Encode(bytes: ArrayLike<number>, start?: number, end?: number): string;
+/** The frame the SDK keeps from a provider's answer (bytes copied), or null when it is not one it may send. */
+export function frameFromProvider(raw: unknown): { width: number; height: number; png: Uint8Array } | null;
+
 /** The 3D view's limits (vectors view3d.limits). */
 export const VIEW3D_LIMITS: Readonly<{ maxBytes: 4096; maxNameChars: 64; maxAbs: 1000000; minDirectionLength: 0.000001; decimals: 3 }>;
 /** Checks, rounds and caps a view as it is sent; null when there is none to send. */
@@ -59,8 +82,8 @@ export const WEB_PLAYTEST_MARKER: '__RAVENSIGHT_PLAYTEST__';
 export function pageIsPlaytest(win: unknown): boolean;
 /** Publishes `win.__ravensightView3d` on a marked page when `getProvider()` gives a provider; returns whether it did. */
 export function publishWebView3d(win: object | null | undefined, getProvider: () => ((() => PlaytestView3d | null | undefined) | null | undefined)): boolean;
-/** The hello's capabilities with "view3d" after "state" when the view is offered and the hook can pause. */
-export function helloCapabilities(mode: { pause_mode: string; capabilities: string[] }, options?: { view3d?: boolean }): string[];
+/** The hello's capabilities: "view3d" after "state" and "frame" last, each when offered and the hook can pause. */
+export function helloCapabilities(mode: { pause_mode: string; capabilities: string[] }, options?: { view3d?: boolean; frame?: boolean }): string[];
 
 /** Starts the hook when the playtest runner launched this game. Resolves true when it started. */
 export function startPlaytestControl(options?: StartPlaytestControlOptions): Promise<boolean>;
@@ -68,7 +91,7 @@ export function startPlaytestControl(options?: StartPlaytestControlOptions): Pro
 export function playtestFrame(realMs: number, scaledMs?: number): void;
 /** Closes the channel for good; the game's clock comes back. */
 export function stopPlaytestControl(): void;
-export function playtestControlStatus(): { active: boolean; authenticated: boolean; hooked: boolean; view3d: boolean; scale: number };
+export function playtestControlStatus(): { active: boolean; authenticated: boolean; hooked: boolean; view3d: boolean; frames: boolean; scale: number };
 
 export function parseControlString(value: unknown): { port: number; nonce: string } | null;
 export function isHex64(value: unknown): boolean;
@@ -93,13 +116,16 @@ export interface TimeCore {
   engineScale(): number;
   setView(provider: (() => unknown) | null): void;
   hasView(): boolean;
+  setFrame(provider: PlaytestFrameProvider | null): void;
+  hasFrame(): boolean;
+  currentFrameId(): number;
   busy(): boolean;
   take(): object[];
   handle(request: unknown): object | null;
   frame(realMs: number, scaledMs?: number): void;
   disconnect(): void;
 }
-export function createTimeCore(options?: { initialScale?: number; apply?: ((scale: number) => boolean) | null; view?: (() => unknown) | null }): TimeCore;
+export function createTimeCore(options?: { initialScale?: number; apply?: ((scale: number) => boolean) | null; view?: (() => unknown) | null; frame?: PlaytestFrameProvider | null }): TimeCore;
 
 export interface PlaytestSocket {
   write(text: string): unknown;
