@@ -285,6 +285,51 @@ export function encodeView3d(raw) {
 }
 
 /**
+ * The 3D view on a web page (contract section 10, vectors web). A browser
+ * game has no socket, so during a playtest the SDK publishes its view as a
+ * page global the runner reads: `window.__ravensightView3d`, a function of
+ * no arguments answering the encoded view or null. It is published only on
+ * a page the runner marked as a playtest (`window.__RAVENSIGHT_PLAYTEST__`
+ * is an object), only once the game registers a view provider, and it is
+ * never sent anywhere.
+ */
+export const WEB_VIEW3D_GLOBAL = '__ravensightView3d';
+export const WEB_PLAYTEST_MARKER = '__RAVENSIGHT_PLAYTEST__';
+
+/** Whether the page is a playtest: the runner's marker is an object. Never throws. */
+export function pageIsPlaytest(win) {
+  try {
+    const marker = win ? win[WEB_PLAYTEST_MARKER] : undefined;
+    return marker !== null && typeof marker === 'object';
+  } catch (_err) {
+    return false;
+  }
+}
+
+/**
+ * Publishes the page global on `win` when it is a marked playtest page and
+ * `getProvider()` gives a provider; the global asks `getProvider()` on every
+ * read, so a provider set or cleared later is what answers. Returns whether
+ * the global is published. A page that is not a playtest gets nothing.
+ */
+export function publishWebView3d(win, getProvider) {
+  if (!win || typeof getProvider !== 'function' || typeof getProvider() !== 'function' || !pageIsPlaytest(win)) return false;
+  const answer = () => {
+    const provider = getProvider();
+    if (typeof provider !== 'function') return null;
+    let raw;
+    try { raw = provider(); } catch (_err) { return null; }
+    try { return encodeView3d(raw); } catch (_err) { return null; }
+  };
+  try {
+    Object.defineProperty(win, WEB_VIEW3D_GLOBAL, { value: answer, configurable: true, writable: false, enumerable: false });
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
+/**
  * The engine neutral state machine. `apply(scale)` gets the scale the game
  * should run at (0 paused) whenever it changes and returns false (or throws)
  * to refuse it; a refused request answers -32000 and changes nothing. The
@@ -614,10 +659,16 @@ export function setPlaytestTimeHandler(fn, unscaledTimeStops = false) {
  * caps it before it is sent; a provider that throws answers no view. It is
  * called only when the local runner that launched the game asks, and the
  * view never goes to Ravensight.
+ *
+ * In a browser, on a page the playtest runner marked, the view is also
+ * published as `window.__ravensightView3d` for the runner to read (section
+ * 10); a player's page is never marked and gets nothing.
  */
 export function setPlaytestViewProvider(fn) {
   viewProvider = typeof fn === 'function' ? fn : null;
   if (core) core.setView(viewProvider);
+  // In a browser, a marked playtest page also gets the view as a page global (section 10).
+  if (viewProvider && typeof window !== 'undefined' && window) publishWebView3d(window, () => viewProvider);
 }
 
 /**

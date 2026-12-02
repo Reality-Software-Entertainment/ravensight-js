@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* Playtest 3D view in the browser: on a page the playtest runner marked as a
+  playtest (`window.__RAVENSIGHT_PLAYTEST__` is an object), the view
+  provider registered with `setPlaytestViewProvider(fn)` is published as
+  `window.__ravensightView3d`, a function answering the encoded view, the
+  same checked, rounded and 4 KB capped view the pause hook answers, or
+  `null`. A player's page is never marked and gets nothing; the view is
+  never sent anywhere. Checked against the `web` section of the shared
+  pause hook vectors.
 * The playtest pause hook, a new entry point `ravensight/playtest-control`
   for desktop games in Node or Electron. A Ravensight Playtest run can
   freeze the game's clock between the playtester's decisions and run it for

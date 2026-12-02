@@ -51,6 +51,14 @@ export function setPlaytestViewProvider(provider: (() => PlaytestView3d | null |
 export const VIEW3D_LIMITS: Readonly<{ maxBytes: 4096; maxNameChars: 64; maxAbs: 1000000; minDirectionLength: 0.000001; decimals: 3 }>;
 /** Checks, rounds and caps a view as it is sent; null when there is none to send. */
 export function encodeView3d(raw: unknown): PlaytestView3d | null;
+/** The page global a marked playtest page gets (contract section 10). */
+export const WEB_VIEW3D_GLOBAL: '__ravensightView3d';
+/** The page global the playtest runner marks a page with. */
+export const WEB_PLAYTEST_MARKER: '__RAVENSIGHT_PLAYTEST__';
+/** Whether `win` is a page the playtest runner marked. */
+export function pageIsPlaytest(win: unknown): boolean;
+/** Publishes `win.__ravensightView3d` on a marked page when `getProvider()` gives a provider; returns whether it did. */
+export function publishWebView3d(win: object | null | undefined, getProvider: () => ((() => PlaytestView3d | null | undefined) | null | undefined)): boolean;
 /** The hello's capabilities with "view3d" after "state" when the view is offered and the hook can pause. */
 export function helloCapabilities(mode: { pause_mode: string; capabilities: string[] }, options?: { view3d?: boolean }): string[];
 

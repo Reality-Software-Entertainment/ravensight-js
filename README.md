@@ -1132,6 +1132,12 @@ setPlaytestViewProvider(() => {
 * Your provider is called only when the local runner that launched the game
   asks for it, never on its own. The view is read on that machine and is
   never sent to Ravensight. `setPlaytestViewProvider(null)` clears it.
+* In a browser game the same provider works with no time handler and no
+  `startPlaytestControl()`: on a page the playtest runner marked as a
+  playtest, the SDK publishes the view on the page for the runner to read,
+  and the runner reads it when it measures each move. A player's page is
+  never marked, so for players nothing is published and nothing is read.
+  A three.js or Babylon game is measured without it.
 
 ## What the dashboard does with your events
 
