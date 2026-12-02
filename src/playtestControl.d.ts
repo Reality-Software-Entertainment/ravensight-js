@@ -48,6 +48,13 @@ export function shouldActivate(
   options?: { platform?: string; switchedOff?: boolean },
 ): boolean;
 
+/** What the hello says for a game with or without a handler (vectors hello_modes, engine_clock false). */
+export function helloMode(hooked: boolean, unscaledTimeStops?: boolean): {
+  pause_mode: 'callback' | 'none';
+  unscaled_time: 'keeps_running' | 'stops' | 'unknown';
+  capabilities: string[];
+};
+
 export interface TimeCore {
   state(): PlaytestState;
   engineScale(): number;

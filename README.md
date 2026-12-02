@@ -1066,10 +1066,18 @@ const dt = realDt * playtestTimeScale();
 * A pause always ends: with no word from the runner for 30 seconds (or the
   timeout the runner asked for) the game resumes by itself. If the runner
   goes away, or sends anything malformed, the game resumes at once and the
-  hook stays off for the rest of the process.
+  hook stays off for the rest of the process. These two resumes call your
+  handler once with the running scale and end the pause even if it returns
+  `false` or throws; `playtestTimeScale()` goes back to the running scale and
+  the runner is told your handler refused.
 * The runner can never speed your game up past a scale of 1.
-* The handler runs on the main thread. If it returns `false` or throws, the
-  runner is told the change was refused and the scale stays as it was.
+* Without a handler the game tells the runner it has no pause mode
+  (`pause_mode: "none"`, no capabilities) and is played in real time.
+* Each connection's challenge comes from the system's cryptographic random
+  source.
+* The handler runs on the main thread. If it returns `false` or throws on a
+  runner's request, the runner is told the change was refused and the scale
+  stays as it was.
   `setPlaytestTimeHandler(fn, true)` tells the report nothing in your game
   runs on real time while paused (the default says some of it may).
 * The SDK measures game time with its own 16 ms timer. A game with its own

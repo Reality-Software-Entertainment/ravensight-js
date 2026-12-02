@@ -14,6 +14,9 @@
   challenge and response that never sends the secret, and always resumes:
   after the pause timeout, on a lost runner or on any malformed line.
   Checked against the shared pause hook vectors and a real loopback runner.
+* Pause hook: a timed out pause and a lost runner now end the pause even
+  when the game's handler refuses or throws; the `auto_resumed` notice says
+  `handler_refused`. A game without a handler sends `pause_mode: "none"`.
 
 ## 0.13.0 - 2026-11-29
 

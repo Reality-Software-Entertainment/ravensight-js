@@ -21,6 +21,7 @@ import {
   shouldActivate,
   detectPlatform,
   createTimeCore,
+  helloMode,
   createChannel,
   playtestTimeScale,
   setPlaytestTimeHandler,
@@ -108,7 +109,7 @@ test('requests', () => {
   }
 });
 
-function runSession(session, core) {
+function runSession(session, core, rec = null) {
   let outbox = [];
   const collect = () => { outbox = outbox.concat(core.take()); };
   for (const [i, step] of session.steps.entries()) {
@@ -120,7 +121,15 @@ function runSession(session, core) {
       else if (step.expect.result) partial(answer.result, step.expect.result, where);
       else assert.equal(answer.error.code, step.expect.error, where);
     } else if (step.disconnect) core.disconnect();
+    else if (step.handler_refuses !== undefined) {
+      assert.ok(rec, where + ': handler_refuses needs a handler session');
+      rec.refuses = step.handler_refuses;
+    }
     collect();
+    if (step.expect_handler_scale !== undefined) {
+      assert.ok(rec, where + ': expect_handler_scale needs a handler session');
+      assert.equal(rec.last, step.expect_handler_scale, where);
+    }
     if (step.expect_state) partial(core.state(), step.expect_state, where);
     if (step.expect_engine_scale !== undefined) assert.equal(core.engineScale(), step.expect_engine_scale, where);
     if (step.expect_no_answer) assert.equal(outbox.filter((m) => 'id' in m).length, 0, where);
@@ -139,12 +148,54 @@ function runSession(session, core) {
   }
 }
 
+// A session with "handler": true runs with a recording game handler that
+// accepts until a handler_refuses step flips it.
+function recordingCore() {
+  const rec = { refuses: false, last: undefined };
+  const core = createTimeCore({ apply: (scale) => { rec.last = scale; return !rec.refuses; } });
+  return { core, rec };
+}
+
 test('sessions', () => {
-  for (const s of V.sessions) runSession(s, createTimeCore());
+  for (const s of V.sessions) {
+    if (s.handler) {
+      const { core, rec } = recordingCore();
+      runSession(s, core, rec);
+    } else {
+      runSession(s, createTimeCore());
+    }
+  }
+});
+
+test('the handler sessions are in the vectors', () => {
+  const names = V.sessions.filter((s) => s.handler).map((s) => s.name);
+  assert.ok(names.includes("the watchdog ends a pause even when the game's handler refuses"));
+  assert.ok(names.includes("the watchdog ends a pause when the game's handler accepts"));
+  assert.ok(names.includes("losing the runner ends a pause even when the game's handler refuses"));
+});
+
+test('the watchdog ends a pause when the handler throws', () => {
+  const core = createTimeCore({ apply: (scale) => { if (scale !== 0) throw new Error('no'); return true; } });
+  assert.ok(core.handle({ jsonrpc: '2.0', id: 1, method: 'pause', params: { timeout_ms: 1000 } }).result);
+  core.frame(1000);
+  const [note] = core.take();
+  assert.deepEqual(note, { jsonrpc: '2.0', method: 'auto_resumed', params: { reason: 'timeout', clock_ms: 0, handler_refused: true } });
+  assert.equal(core.state().paused, false);
+  assert.equal(core.engineScale(), 1);
+  core.frame(1000);
+  assert.deepEqual(core.take(), [], 'no retry');
+});
+
+test('hello modes for a code first SDK', () => {
+  const rows = V.hello_modes.cases.filter((c) => c.engine_clock === false);
+  assert.ok(rows.length > 0);
+  for (const c of rows) assert.deepEqual(helloMode(c.handler, c.unscaled_time_stops), c.expect, c.name);
+  const cjs = require('../dist/playtest-control.cjs');
+  for (const c of rows) assert.deepEqual(cjs.helloMode(c.handler, c.unscaled_time_stops), c.expect, c.name + ' (cjs)');
 });
 
 test('sessions with a game handler that accepts every scale', () => {
-  for (const s of V.sessions) {
+  for (const s of V.sessions.filter((v) => !v.handler)) {
     const seen = [];
     const core = createTimeCore({ apply: (scale) => { seen.push(scale); return true; } });
     runSession(s, core);

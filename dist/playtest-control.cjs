@@ -185,9 +185,28 @@ function shouldActivate(env, { platform = detectPlatform(), switchedOff = false 
 }
 
 /**
+ * What the hello says about the hook (contract section 3, vectors
+ * hello_modes). JavaScript has no engine clock, so the SDK pauses nothing
+ * itself: with a handler the game applies the scale ('callback'); without one
+ * nothing would stop ('none', 'unknown', no capabilities), whatever the game
+ * declared about unscaled time.
+ * @returns {{pause_mode: string, unscaled_time: string, capabilities: string[]}}
+ */
+function helloMode(hooked, unscaledTimeStops = false) {
+  if (!hooked) return { pause_mode: 'none', unscaled_time: 'unknown', capabilities: [] };
+  return {
+    pause_mode: 'callback',
+    unscaled_time: unscaledTimeStops ? 'stops' : 'keeps_running',
+    capabilities: CAPABILITIES.slice(),
+  };
+}
+
+/**
  * The engine neutral state machine. `apply(scale)` gets the scale the game
  * should run at (0 paused) whenever it changes and returns false (or throws)
- * to refuse it; a refused request answers -32000 and changes nothing.
+ * to refuse it; a refused request answers -32000 and changes nothing. The
+ * watchdog and a lost runner are the exception: they ask once and resume
+ * whatever the handler answers (contract section 4, rules 1 and 2).
  */
 function createTimeCore({ initialScale = 1, apply = null } = {}) {
   let paused = false;
@@ -204,16 +223,23 @@ function createTimeCore({ initialScale = 1, apply = null } = {}) {
   const error = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
   const ok = (id) => ({ jsonrpc: '2.0', id, result: state() });
   const arm = (t) => { timeoutMs = t; watchdogAt = realNow + t; };
+  const ask = (target) => {
+    if (!apply || Math.abs(target - engineScale()) <= 1e-9) return true;
+    try { return apply(target) === true; } catch (_err) { return false; }
+  };
   const move = (nextPaused, nextScale) => {
-    const target = nextPaused ? 0 : nextScale;
-    if (apply && Math.abs(target - engineScale()) > 1e-9) {
-      let accepted = false;
-      try { accepted = apply(target) === true; } catch (_err) { accepted = false; }
-      if (!accepted) return false;
-    }
+    if (!ask(nextPaused ? 0 : nextScale)) return false;
     paused = nextPaused;
     scale = nextScale;
     return true;
+  };
+  // Unconditional resume: the handler is asked once and the pause ends even
+  // if it refuses. Returns whether it refused.
+  const forceRun = (nextScale) => {
+    const refused = !ask(nextScale);
+    paused = false;
+    scale = nextScale;
+    return refused;
   };
   const timeoutParam = (params, id) => {
     if (params.timeout_ms === undefined) return LIMITS.timeoutDefault;
@@ -287,19 +313,16 @@ function createTimeCore({ initialScale = 1, apply = null } = {}) {
         if (clock - advance.startClock >= advance.ms) finishAdvance(false);
         else if (realNow - advance.startReal >= advance.guard) finishAdvance(true);
       } else if (paused && watchdogAt !== null && realNow >= watchdogAt) {
-        move(false, scale);
+        const refused = forceRun(scale);
         watchdogAt = null;
-        out.push({ jsonrpc: '2.0', method: 'auto_resumed', params: { reason: 'timeout', clock_ms: clock } });
+        out.push({ jsonrpc: '2.0', method: 'auto_resumed', params: { reason: 'timeout', clock_ms: clock, handler_refused: refused } });
       }
     },
     /** The runner is gone: the game's own clock comes back. */
     disconnect() {
       advance = null;
       watchdogAt = null;
-      if (!move(false, initialScale)) {
-        paused = false;
-        scale = initialScale;
-      }
+      forceRun(initialScale);
     },
   };
 }
@@ -496,7 +519,7 @@ async function startPlaytestControl(options = {}) {
   const runId = String(env.RAVENSIGHT_PLAYTEST_RUN_ID);
   core = createTimeCore({ initialScale: 1, apply: (scale) => (handler ? handler(scale) === true : true) });
   const hello = (gameChallenge) => {
-    const hooked = Boolean(handler);
+    const mode = helloMode(Boolean(handler), unscaledStops);
     const state = core.state();
     return {
       jsonrpc: '2.0',
@@ -509,9 +532,9 @@ async function startPlaytestControl(options = {}) {
         sdk: 'js',
         sdk_version: typeof options.sdkVersion === 'string' ? options.sdkVersion : VERSION,
         engine: typeof options.engine === 'string' ? options.engine.slice(0, 64) : nodeEngine(),
-        capabilities: hooked ? CAPABILITIES.slice() : [],
-        pause_mode: hooked ? 'callback' : 'none',
-        unscaled_time: hooked ? (unscaledStops ? 'stops' : 'keeps_running') : 'unknown',
+        capabilities: mode.capabilities,
+        pause_mode: mode.pause_mode,
+        unscaled_time: mode.unscaled_time,
         clock_ms: state.clock_ms,
         frame: state.frame,
       },
@@ -598,6 +621,7 @@ module.exports.handshakeProof = handshakeProof;
 module.exports.verifyRunnerAnswer = verifyRunnerAnswer;
 module.exports.detectPlatform = detectPlatform;
 module.exports.shouldActivate = shouldActivate;
+module.exports.helloMode = helloMode;
 module.exports.createTimeCore = createTimeCore;
 module.exports.createChannel = createChannel;
 module.exports.playtestTimeScale = playtestTimeScale;
