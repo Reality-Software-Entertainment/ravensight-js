@@ -8764,5 +8764,778 @@
         "expect": null
       }
     ]
+  },
+  "frame": {
+    "about": "Game frames (PAUSE_HOOK_CONTRACT.md section 11). limits: the chunk size, the largest frame and side, and the capture guard. hello: the capabilities for each kind of SDK with and without a frame provider. requests: steps against a fresh core (start running, or paused by a pause request first) whose frame provider gives image (provider \"image\": width, height and length bytes where byte i is (i * 7 + 3) mod 256), gives nothing (\"nothing\"), throws (\"throws\"), never delivers (\"never\") or does not exist (\"none\"). delivery says when the provider hands its image back: \"immediate\" (inside the call), or \"after_frame\" (after the next engine frame of 16 ms real time); the harness runs frames of 16 ms until the answer is out, at most 2,100 ms. Each step sends request (params as given; capture has none) and checks expect: result a subset of the state; frame null, or its keys with chunk_length and chunk_sha256 standing for the decoded data; or error, the error code. base64: the encoding of data (bytes as hex). runner: the PNG the runner keeps for a one chunk answer (sha256, width, height), null when it drops the frame.",
+    "limits": {
+      "chunk_bytes": 36864,
+      "max_bytes": 16777216,
+      "max_side": 16384,
+      "capture_guard_ms": 2000
+    },
+    "hello": [
+      {
+        "name": "code first, handler and a frame provider",
+        "engine_clock": false,
+        "handler": true,
+        "view3d": false,
+        "frame": true,
+        "expect": {
+          "capabilities": [
+            "pause",
+            "resume",
+            "time_scale",
+            "advance",
+            "state",
+            "frame"
+          ]
+        }
+      },
+      {
+        "name": "code first, handler, view and frame providers",
+        "engine_clock": false,
+        "handler": true,
+        "view3d": true,
+        "frame": true,
+        "expect": {
+          "capabilities": [
+            "pause",
+            "resume",
+            "time_scale",
+            "advance",
+            "state",
+            "view3d",
+            "frame"
+          ]
+        }
+      },
+      {
+        "name": "code first, no handler, a frame provider is not offered",
+        "engine_clock": false,
+        "handler": false,
+        "view3d": false,
+        "frame": true,
+        "expect": {
+          "capabilities": []
+        }
+      },
+      {
+        "name": "code first, handler, no frame provider",
+        "engine_clock": false,
+        "handler": true,
+        "view3d": false,
+        "frame": false,
+        "expect": {
+          "capabilities": [
+            "pause",
+            "resume",
+            "time_scale",
+            "advance",
+            "state"
+          ]
+        }
+      },
+      {
+        "name": "engine, frames on",
+        "engine_clock": true,
+        "handler": false,
+        "view3d": false,
+        "frame": true,
+        "expect": {
+          "capabilities": [
+            "pause",
+            "resume",
+            "time_scale",
+            "advance",
+            "state",
+            "frame"
+          ]
+        }
+      }
+    ],
+    "requests": [
+      {
+        "name": "a small frame in one answer",
+        "start": "running",
+        "provider": "image",
+        "image": {
+          "width": 4,
+          "height": 3,
+          "length": 100
+        },
+        "delivery": "immediate",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "result": {
+                "paused": false,
+                "scale": 1
+              },
+              "frame": {
+                "id": 1,
+                "width": 4,
+                "height": 3,
+                "bytes": 100,
+                "offset": 0,
+                "chunk_length": 100,
+                "chunk_sha256": "5a2cda2351d1cdd9dd7957e57c0b3c8522451f25b6494569b7e94388c46f0980"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "a frame taken while paused, after the next engine frame",
+        "start": "paused",
+        "provider": "image",
+        "image": {
+          "width": 4,
+          "height": 3,
+          "length": 100
+        },
+        "delivery": "after_frame",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "result": {
+                "paused": true,
+                "scale": 1
+              },
+              "frame": {
+                "id": 1,
+                "width": 4,
+                "height": 3,
+                "bytes": 100,
+                "offset": 0,
+                "chunk_length": 100,
+                "chunk_sha256": "5a2cda2351d1cdd9dd7957e57c0b3c8522451f25b6494569b7e94388c46f0980"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "a large frame in three chunks",
+        "start": "paused",
+        "provider": "image",
+        "image": {
+          "width": 320,
+          "height": 200,
+          "length": 80000
+        },
+        "delivery": "after_frame",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "result": {
+                "paused": true
+              },
+              "frame": {
+                "id": 1,
+                "width": 320,
+                "height": 200,
+                "bytes": 80000,
+                "offset": 0,
+                "chunk_length": 36864,
+                "chunk_sha256": "a68ad3cbc9bb062b7721bd67df946ece10a06a9d69347aac8a9f5b76d13fd0db"
+              }
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1,
+                "offset": 36864
+              }
+            },
+            "expect": {
+              "result": {
+                "paused": true
+              },
+              "frame": {
+                "id": 1,
+                "offset": 36864,
+                "chunk_length": 36864,
+                "chunk_sha256": "a68ad3cbc9bb062b7721bd67df946ece10a06a9d69347aac8a9f5b76d13fd0db"
+              }
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1,
+                "offset": 73728
+              }
+            },
+            "expect": {
+              "result": {
+                "paused": true
+              },
+              "frame": {
+                "id": 1,
+                "offset": 73728,
+                "chunk_length": 6272,
+                "chunk_sha256": "4edd904615f439fa85def68c67da66bde4faaf8d3845e002eabf890edcae621b"
+              }
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1,
+                "offset": 0
+              }
+            },
+            "expect": {
+              "result": {
+                "paused": true
+              },
+              "frame": {
+                "id": 1,
+                "offset": 0,
+                "chunk_length": 36864,
+                "chunk_sha256": "a68ad3cbc9bb062b7721bd67df946ece10a06a9d69347aac8a9f5b76d13fd0db"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "a chunk at any offset inside the frame",
+        "start": "running",
+        "provider": "image",
+        "image": {
+          "width": 320,
+          "height": 200,
+          "length": 80000
+        },
+        "delivery": "immediate",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "frame": {
+                "id": 1,
+                "bytes": 80000,
+                "offset": 0,
+                "chunk_length": 36864,
+                "chunk_sha256": "a68ad3cbc9bb062b7721bd67df946ece10a06a9d69347aac8a9f5b76d13fd0db"
+              }
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1,
+                "offset": 79999
+              }
+            },
+            "expect": {
+              "frame": {
+                "id": 1,
+                "offset": 79999,
+                "chunk_length": 1,
+                "chunk_sha256": "cbe5cfdf7c2118a9c3d78ef1d684f3afa089201352886449a06a6511cfef74a7"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "a second capture replaces the first",
+        "start": "running",
+        "provider": "image",
+        "image": {
+          "width": 4,
+          "height": 3,
+          "length": 100
+        },
+        "delivery": "immediate",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "frame": {
+                "id": 1,
+                "bytes": 100,
+                "offset": 0,
+                "chunk_length": 100,
+                "chunk_sha256": "5a2cda2351d1cdd9dd7957e57c0b3c8522451f25b6494569b7e94388c46f0980"
+              }
+            }
+          },
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "frame": {
+                "id": 2,
+                "bytes": 100,
+                "offset": 0,
+                "chunk_length": 100,
+                "chunk_sha256": "5a2cda2351d1cdd9dd7957e57c0b3c8522451f25b6494569b7e94388c46f0980"
+              }
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1,
+                "offset": 0
+              }
+            },
+            "expect": {
+              "error": -32602
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 2,
+                "offset": 0
+              }
+            },
+            "expect": {
+              "frame": {
+                "id": 2,
+                "offset": 0,
+                "chunk_length": 100,
+                "chunk_sha256": "5a2cda2351d1cdd9dd7957e57c0b3c8522451f25b6494569b7e94388c46f0980"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "chunks outside the frame or malformed",
+        "start": "running",
+        "provider": "image",
+        "image": {
+          "width": 4,
+          "height": 3,
+          "length": 100
+        },
+        "delivery": "immediate",
+        "steps": [
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1,
+                "offset": 0
+              }
+            },
+            "expect": {
+              "error": -32602
+            }
+          },
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "frame": {
+                "id": 1,
+                "bytes": 100,
+                "offset": 0,
+                "chunk_length": 100,
+                "chunk_sha256": "5a2cda2351d1cdd9dd7957e57c0b3c8522451f25b6494569b7e94388c46f0980"
+              }
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1,
+                "offset": 100
+              }
+            },
+            "expect": {
+              "error": -32602
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1,
+                "offset": -1
+              }
+            },
+            "expect": {
+              "error": -32602
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1,
+                "offset": 1.5
+              }
+            },
+            "expect": {
+              "error": -32602
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1
+              }
+            },
+            "expect": {
+              "error": -32602
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "offset": 0
+              }
+            },
+            "expect": {
+              "error": -32602
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": "1",
+                "offset": 0
+              }
+            },
+            "expect": {
+              "error": -32602
+            }
+          },
+          {
+            "request": {
+              "method": "frame",
+              "params": {
+                "id": 1,
+                "offset": 0
+              }
+            },
+            "expect": {
+              "frame": {
+                "id": 1,
+                "offset": 0,
+                "chunk_length": 100,
+                "chunk_sha256": "5a2cda2351d1cdd9dd7957e57c0b3c8522451f25b6494569b7e94388c46f0980"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "the provider gives nothing",
+        "start": "running",
+        "provider": "nothing",
+        "delivery": "immediate",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "result": {
+                "paused": false
+              },
+              "frame": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "the provider throws",
+        "start": "paused",
+        "provider": "throws",
+        "delivery": "immediate",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "result": {
+                "paused": true
+              },
+              "frame": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "the provider never delivers: null after the guard",
+        "start": "paused",
+        "provider": "never",
+        "delivery": "never",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "result": {
+                "paused": true
+              },
+              "frame": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "an image wider than the limit",
+        "start": "running",
+        "provider": "image",
+        "image": {
+          "width": 16385,
+          "height": 2,
+          "length": 100
+        },
+        "delivery": "immediate",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "frame": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "an image with no pixels",
+        "start": "running",
+        "provider": "image",
+        "image": {
+          "width": 0,
+          "height": 2,
+          "length": 100
+        },
+        "delivery": "immediate",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "frame": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "an empty image",
+        "start": "running",
+        "provider": "image",
+        "image": {
+          "width": 4,
+          "height": 3,
+          "length": 0
+        },
+        "delivery": "immediate",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "frame": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "no frame provider: the method is unknown",
+        "start": "running",
+        "provider": "none",
+        "delivery": "immediate",
+        "steps": [
+          {
+            "request": {
+              "method": "frame"
+            },
+            "expect": {
+              "error": -32601
+            }
+          }
+        ]
+      }
+    ],
+    "base64": [
+      {
+        "bytes_hex": "",
+        "base64": ""
+      },
+      {
+        "bytes_hex": "66",
+        "base64": "Zg=="
+      },
+      {
+        "bytes_hex": "666f",
+        "base64": "Zm8="
+      },
+      {
+        "bytes_hex": "666f6f",
+        "base64": "Zm9v"
+      },
+      {
+        "bytes_hex": "00ff10",
+        "base64": "AP8Q"
+      },
+      {
+        "bytes_hex": "fbff",
+        "base64": "+/8="
+      },
+      {
+        "bytes_hex": "89504e470d0a1a0a",
+        "base64": "iVBORw0KGgo="
+      }
+    ],
+    "runner": [
+      {
+        "name": "a whole PNG in one chunk",
+        "answer": {
+          "id": 1,
+          "width": 3,
+          "height": 2,
+          "bytes": 86,
+          "offset": 0,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAHUlEQVR4nGNgYDgRwHBiAcMJBoaKEwEVJxZUnAAAQiwH+SggQlEAAAAASUVORK5CYII="
+        },
+        "expect": {
+          "png_sha256": "0e4fd5737074f7837415278560b5b22af8b711318cc1db3f1be98a5b272894ec",
+          "width": 3,
+          "height": 2
+        }
+      },
+      {
+        "name": "no frame right now",
+        "answer": null,
+        "expect": null
+      },
+      {
+        "name": "data that is not base64",
+        "answer": {
+          "id": 1,
+          "width": 3,
+          "height": 2,
+          "bytes": 86,
+          "offset": 0,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAHUlEQVR4nGNgYDgRwHBiAcMJBoaKEwEVJxZUnAAAQiwH+SggQlEAAAAASUVORK5C!!!!"
+        },
+        "expect": null
+      },
+      {
+        "name": "fewer bytes than it said",
+        "answer": {
+          "id": 1,
+          "width": 3,
+          "height": 2,
+          "bytes": 91,
+          "offset": 0,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAHUlEQVR4nGNgYDgRwHBiAcMJBoaKEwEVJxZUnAAAQiwH+SggQlEAAAAASUVORK5CYII="
+        },
+        "expect": null
+      },
+      {
+        "name": "not a PNG",
+        "answer": {
+          "id": 1,
+          "width": 3,
+          "height": 2,
+          "bytes": 100,
+          "offset": 0,
+          "data": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuA=="
+        },
+        "expect": null
+      },
+      {
+        "name": "a size that is not the PNG's",
+        "answer": {
+          "id": 1,
+          "width": 4,
+          "height": 2,
+          "bytes": 86,
+          "offset": 0,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAHUlEQVR4nGNgYDgRwHBiAcMJBoaKEwEVJxZUnAAAQiwH+SggQlEAAAAASUVORK5CYII="
+        },
+        "expect": null
+      },
+      {
+        "name": "more bytes than the limit",
+        "answer": {
+          "id": 1,
+          "width": 3,
+          "height": 2,
+          "bytes": 16777217,
+          "offset": 0,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAHUlEQVR4nGNgYDgRwHBiAcMJBoaKEwEVJxZUnAAAQiwH+SggQlEAAAAASUVORK5CYII="
+        },
+        "expect": null
+      },
+      {
+        "name": "an id that is not a positive integer",
+        "answer": {
+          "id": 0,
+          "width": 3,
+          "height": 2,
+          "bytes": 86,
+          "offset": 0,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAHUlEQVR4nGNgYDgRwHBiAcMJBoaKEwEVJxZUnAAAQiwH+SggQlEAAAAASUVORK5CYII="
+        },
+        "expect": null
+      },
+      {
+        "name": "a first answer that does not start at 0",
+        "answer": {
+          "id": 1,
+          "width": 3,
+          "height": 2,
+          "bytes": 86,
+          "offset": 1,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAHUlEQVR4nGNgYDgRwHBiAcMJBoaKEwEVJxZUnAAAQiwH+SggQlEAAAAASUVORK5CYII="
+        },
+        "expect": null
+      },
+      {
+        "name": "no width",
+        "answer": {
+          "id": 1,
+          "height": 2,
+          "bytes": 86,
+          "offset": 0,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAHUlEQVR4nGNgYDgRwHBiAcMJBoaKEwEVJxZUnAAAQiwH+SggQlEAAAAASUVORK5CYII="
+        },
+        "expect": null
+      }
+    ]
   }
 }
