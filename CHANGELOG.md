@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 - 2026-12-03
 
 * Pause hook: game frames for the playtest. `setPlaytestFrameProvider(fn)`
   registers a function that returns the game's current frame as a PNG
