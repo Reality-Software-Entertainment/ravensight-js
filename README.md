@@ -1028,6 +1028,157 @@ When the playtest job has finished the server answers
 `403 playtest_job_closed` and the client stops for good. `rs.isPlaytest` says
 whether a token was found.
 
+### Pausing a desktop game between decisions (pause hook)
+
+A Ravensight Playtest run that drives a desktop game (Node, or the main
+process of an Electron app) can freeze the game's clock while the playtester
+decides, then run it for an exact stretch of game time after each action.
+JavaScript has no global game clock, so the SDK cannot pause your game by
+itself. It keeps the scale your game should run at and tells your game when
+it changes. **A game that does not register a handler is not paused**: it is
+played in real time, exactly as before.
+
+```js
+import { setPlaytestTimeHandler, startPlaytestControl, playtestTimeScale } from 'ravensight/playtest-control';
+
+// Register first, then start once at startup.
+setPlaytestTimeHandler((scale) => {
+  game.timeScale = scale; // 0 paused, below 1 slowed, 1 normal
+  return true;            // false refuses the change
+});
+await startPlaytestControl();
+
+// Or read it each frame instead of keeping your own copy:
+const dt = realDt * playtestTimeScale();
+```
+
+* It starts only when the playtest runner launched the game with
+  `RAVENSIGHT_PLAYTEST_CONTROL`, `RAVENSIGHT_PLAYTEST_TOKEN` and
+  `RAVENSIGHT_PLAYTEST_RUN_ID` in its environment, on Windows, macOS or Linux.
+  A player's build never has them, so `startPlaytestControl()` does nothing
+  and resolves `false`. In a browser it never starts. Command line arguments
+  never turn it on. `startPlaytestControl({ playtestControl: false })`
+  switches it off.
+* It needs no ingest key and sends nothing to Ravensight. It talks only to
+  the runner on `127.0.0.1`. Both sides prove they hold a secret the runner
+  put in the game's environment; the secret itself never crosses the
+  connection, and the game obeys nothing until the runner has proved it.
+* A pause always ends: with no word from the runner for 30 seconds (or the
+  timeout the runner asked for) the game resumes by itself. If the runner
+  goes away, or sends anything malformed, the game resumes at once and the
+  hook stays off for the rest of the process. These two resumes call your
+  handler once with the running scale and end the pause even if it returns
+  `false` or throws; `playtestTimeScale()` goes back to the running scale and
+  the runner is told your handler refused.
+* The runner can never speed your game up past a scale of 1.
+* Without a handler the game tells the runner it has no pause mode
+  (`pause_mode: "none"`, no capabilities) and is played in real time.
+* Each connection's challenge comes from the system's cryptographic random
+  source.
+* The handler runs on the main thread. If it returns `false` or throws on a
+  runner's request, the runner is told the change was refused and the scale
+  stays as it was.
+  `setPlaytestTimeHandler(fn, true)` tells the report nothing in your game
+  runs on real time while paused (the default says some of it may).
+* The SDK measures game time with its own 16 ms timer. A game with its own
+  loop can report each frame instead with `playtestFrame(realMs, gameMs?)`;
+  the first call stops the timer.
+* The entry point is `ravensight/playtest-control` (ESM, with a CommonJS
+  build for `require`). The main `ravensight` module does not load it, and
+  it loads the system network and crypto modules only when it starts.
+
+#### 3D view for the playtest
+
+A 3D game can also tell the runner where its camera and player are, so the
+playtest can spot a player stuck on the level, falling out of the world, a
+camera inside a wall or upside down, and moves that get nowhere. It is
+opt-in: register a view provider before `startPlaytestControl()`. The view
+is offered only together with a time handler.
+
+```js
+import { setPlaytestViewProvider } from 'ravensight/playtest-control';
+
+setPlaytestViewProvider(() => {
+  if (!game.camera) return null; // no 3D view right now (a menu, a loading screen)
+  return {
+    camera: {
+      position: game.camera.position,   // [x, y, z]
+      forward: game.camera.forward,     // any length, sent as unit length
+      up: game.camera.up,
+      obstructed: game.camera.insideWall,
+      obstructed_by: 'Wall_03',         // optional, only when obstructed
+    },
+    player: {                           // optional
+      name: 'Player',
+      position: game.player.position,
+      velocity: game.player.velocity,   // metres per second
+      grounded: game.player.onFloor,
+      against_wall: game.player.hitWall,
+    },
+    world: { min: [-30, -1, -30], max: [30, 12, 30] }, // optional level bounds
+    game_paused: game.menuOpen,         // your own pause menu
+  };
+});
+```
+
+* Units are metres and Y is up. Vectors are `[x, y, z]` arrays.
+* The SDK rounds every number to 3 decimals, scales `forward` and `up` to
+  unit length, strips control characters from names and cuts them to 64
+  characters. A view with no camera, a number that is not finite, a
+  coordinate above 1,000,000, a zero direction or more than 4 KB is sent as
+  no view.
+* Return `null` when there is no 3D view right now. A provider that throws
+  answers no view; it never breaks the pause hook.
+* Your provider is called only when the local runner that launched the game
+  asks for it, never on its own. The view is read on that machine and is
+  never sent to Ravensight. `setPlaytestViewProvider(null)` clears it.
+* In a browser game the same provider works with no time handler and no
+  `startPlaytestControl()`: on a page the playtest runner marked as a
+  playtest, the SDK publishes the view on the page for the runner to read,
+  and the runner reads it when it measures each move. A player's page is
+  never marked, so for players nothing is published and nothing is read.
+  A three.js or Babylon game is measured without it.
+
+#### Game frames for the playtest
+
+The playtest runner has to see your game. It can take a screenshot of the
+window, but on some systems that needs a permission the person running the
+playtest may not have given. A desktop game can hand the runner its own
+frames instead: register a frame provider next to the time handler, before
+`startPlaytestControl()`. Frames are offered only together with a time
+handler.
+
+The provider returns `{ width, height, png }`: the PNG's own size in pixels
+and its bytes (a `Uint8Array`, a Node `Buffer` or an `ArrayBuffer`), or
+`null` when it has no frame. It may return a promise for that, so an async
+function works. In Electron, capture the game window's page:
+
+```js
+import { setPlaytestFrameProvider } from 'ravensight/playtest-control';
+
+setPlaytestFrameProvider(async () => {
+  const png = (await win.webContents.capturePage()).toPNG();
+  // The PNG's own size, read from its header (pixels, not window points).
+  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20), png };
+});
+```
+
+* The SDK does not depend on Electron. Any code that gives a PNG of the
+  whole drawable area, at its pixel size, as the player sees it, works: a
+  canvas in a headless renderer, a native addon, your own engine.
+* Your game keeps drawing while the runner holds it paused, so frames work
+  while paused, and taking one does not run game time or change the pause.
+* The SDK sends no frame when the provider returns nothing, throws or
+  rejects, gives a side outside 1 to 16,384 pixels, no bytes or more than
+  16,777,216 bytes, or has not answered within 2,000 ms. An answer that
+  comes after that is ignored.
+* Your provider is called only when the local runner that launched the game
+  asks for a frame. The runner reads it on that machine over the same
+  loopback channel, in pieces of 36,864 bytes. Nothing is sent to
+  Ravensight. `setPlaytestFrameProvider(null)` clears it.
+* This is for desktop games on the pause hook. A browser game needs nothing:
+  the runner reads the page itself.
+
 ## What the dashboard does with your events
 
 Some event names and fields have meaning on the dashboard, for example which
@@ -1044,7 +1195,8 @@ npm test        # node --test, no dependencies
 
 There is no bundler. `src/index.js` is the source of truth and
 `scripts/build-cjs.mjs` strips its `export` keywords and appends a CommonJS
-footer to produce `dist/index.cjs`.
+footer to produce `dist/index.cjs`. The pause hook entry point,
+`src/playtestControl.js`, becomes `dist/playtest-control.cjs` the same way.
 
 ## License
 
