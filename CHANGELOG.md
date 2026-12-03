@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+* Pause hook: game frames for the playtest. `setPlaytestFrameProvider(fn)`
+  registers a function that returns the game's current frame as a PNG
+  (`{ width, height, png }`, or `null`), at once or as a promise, for
+  example from Electron's `webContents.capturePage()`. With a time handler
+  the hello offers `frame`, and the runner sees the game through those
+  frames, sent in pieces of 36,864 bytes, so it needs no screen capture
+  permission. A provider that gives nothing, throws, gives an image over the
+  limits or nothing within 2,000 ms answers no frame. Read only by the local
+  runner; nothing is sent to Ravensight. Checked against the `frame`
+  section of the shared pause hook vectors.
+* Playtest 3D view in the browser: on a page the playtest runner marked as a
+  playtest (`window.__RAVENSIGHT_PLAYTEST__` is an object), the view
+  provider registered with `setPlaytestViewProvider(fn)` is published as
+  `window.__ravensightView3d`, a function answering the encoded view, the
+  same checked, rounded and 4 KB capped view the pause hook answers, or
+  `null`. A player's page is never marked and gets nothing; the view is
+  never sent anywhere. Checked against the `web` section of the shared
+  pause hook vectors.
+* The playtest pause hook, a new entry point `ravensight/playtest-control`
+  for desktop games in Node or Electron. A Ravensight Playtest run can
+  freeze the game's clock between the playtester's decisions and run it for
+  an exact stretch of game time after each action. JavaScript has no global
+  game clock, so the game registers `setPlaytestTimeHandler(fn)` (or reads
+  `playtestTimeScale()` each frame); a game without a handler says it has no
+  pause capabilities and is played in real time as before. It starts only
+  when the runner's three playtest variables are set, never in a browser,
+  needs no ingest key, sends nothing to Ravensight, proves both sides with a
+  challenge and response that never sends the secret, and always resumes:
+  after the pause timeout, on a lost runner or on any malformed line.
+  Checked against the shared pause hook vectors and a real loopback runner.
+* Pause hook: a timed out pause and a lost runner now end the pause even
+  when the game's handler refuses or throws; the `auto_resumed` notice says
+  `handler_refused`. A game without a handler sends `pause_mode: "none"`.
+* Pause hook: an opt-in 3D view for the playtest. `setPlaytestViewProvider(fn)`
+  registers a function that returns the camera, the player and the level
+  bounds in metres with Y up (or `null` for no view right now). With a time
+  handler the hello offers `view3d`, and a `state` request with
+  `view3d: true` answers the view, checked, rounded and capped, or `null`
+  when the provider has none or throws. Read only by the local runner that
+  launched the game; nothing is sent to Ravensight. Checked against the
+  `view3d` section of the shared pause hook vectors.
+
 ## 0.13.0 - 2026-11-29
 
 * `samplePositions(getPosition)` and `stopSamplingPositions()`: sampled
