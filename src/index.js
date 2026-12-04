@@ -7,7 +7,7 @@
  * Docs: https://ravensight.io/docs/
  */
 
-export const VERSION = '0.14.0';
+export const VERSION = '0.15.0';
 
 export const DEFAULT_API_URL = 'https://api.ravensight.io/api/v1';
 
@@ -1903,9 +1903,25 @@ export class Ravensight {
     /** A second no_session in a row: no more tries until resetIdentity() (or the identity is forgotten). */
     this._identifyNoSessionStopped = false;
     this._identifyBugWarned = false;
-    if (this._hasKey && this._consented && !this._playtestToken) this._identity = this._readIdentity();
+    if (this._hasKey && this._consented && !this._playtestToken && opts.ownSession !== false) this._identity = this._readIdentity();
 
-    if (opts.deviceId) this.deviceId = String(opts.deviceId);
+    if (opts.ownSession !== undefined && typeof opts.ownSession !== 'boolean') {
+      throw new TypeError('Ravensight: `ownSession` must be true or false');
+    }
+    /**
+     * False for a server that tracks for many players: no session is ever
+     * opened for the client itself, and track() and joinSession() need a
+     * per-call `{ deviceId }`. Default true.
+     */
+    this.ownSession = opts.ownSession !== false;
+    if (!this.ownSession && opts.deviceId != null) {
+      throw new TypeError(
+        'Ravensight: `deviceId` cannot be combined with `ownSession: false`; pass `{ deviceId }` on each call instead',
+      );
+    }
+
+    if (!this.ownSession) this.deviceId = null;
+    else if (opts.deviceId) this.deviceId = String(opts.deviceId);
     else if (!this._hasKey || !this._consented) this.deviceId = null;
     else this.deviceId = this._playtestToken ? 'dev_' + randomId() : this._loadOrCreateDeviceId();
 
@@ -2033,14 +2049,15 @@ export class Ravensight {
     // players and has no single game to start or exit. Never while inert or
     // before the opt-in yes.
     this.autoEvents = opts.autoEvents === undefined ? true : Boolean(opts.autoEvents);
-    if (this.autoEvents && isBrowser() && this._hasKey && this._consented) {
+    if (this.autoEvents && this.ownSession && isBrowser() && this._hasKey && this._consented) {
       this._bindPageHide();
       if (this.enabled) this._startSent = this.track('game_started');
     }
 
     // Opt-in per-session performance sampling, browser only. One `health`
     // event goes out on the first `pagehide`, never from the frame hook.
-    this.performance = Boolean(opts.performance);
+    // Per player, so never on a client without its own session.
+    this.performance = this.ownSession && Boolean(opts.performance);
     this._fpsSamples = [];
     this._healthSent = false;
     this._healthBound = false;
@@ -2105,6 +2122,10 @@ export class Ravensight {
    * Reads the server kill switch, opens a session, and starts the flush timer.
    * Never throws on network failure: the SDK degrades to queue and retry.
    *
+   * With `ownSession: false` it checks the settings and starts the flush
+   * timer but opens no session, and resolves `sessionReady: false` with
+   * reason `no_own_session`.
+   *
    * `reason` says why the session is not ready: `no_key` (inert),
    * `no_consent` (opt-in, no yes yet), `disabled`, `invalid_key` (the run has
    * ended), `tracking_disabled`, `offline`, `rate_limited`, `session_failed`,
@@ -2165,12 +2186,18 @@ export class Ravensight {
 
     let sessionReady = false;
     let reason = null;
-    try {
-      await this._ensureSession();
-      sessionReady = true;
-    } catch (err) {
-      reason = (err && err.reason) || 'session_failed';
-      this._log('session not ready yet: ' + (err && err.message));
+    if (!this.ownSession) {
+      // A server for many players: no session for the client itself. Each
+      // player's session opens on that player's first call.
+      reason = 'no_own_session';
+    } else {
+      try {
+        await this._ensureSession();
+        sessionReady = true;
+      } catch (err) {
+        reason = (err && err.reason) || 'session_failed';
+        this._log('session not ready yet: ' + (err && err.message));
+      }
     }
 
     if (this._invalidKey) {
@@ -2185,7 +2212,7 @@ export class Ravensight {
     this._bindLifecycle();
     this._syncErrorCapture();
 
-    if (sessionReady && this.queue.length > 0) this._autoFlush();
+    if ((sessionReady || !this.ownSession) && this.queue.length > 0) this._autoFlush();
 
     return { trackingEnabled: true, sessionReady, reason };
   }
@@ -2198,19 +2225,14 @@ export class Ravensight {
    * a copy of `data` carrying `rs_event_id`.
    *
    * `options.deviceId` sends this one event as another device, so one Node
-   * client can serve many players. Each device gets its own session.
+   * client can serve many players. Each device gets its own session. With
+   * `ownSession: false` it is required: a TypeError without it.
    */
   track(event, data, options) {
     if (typeof event !== 'string' || event.trim() === '') {
       throw new TypeError('Ravensight: `event` must be a non-empty string');
     }
-    let deviceId = this.deviceId;
-    if (options && options.deviceId !== undefined) {
-      if (!isNonEmptyString(options.deviceId)) {
-        throw new TypeError('Ravensight: `deviceId` must be a non-empty string');
-      }
-      deviceId = options.deviceId;
-    }
+    const deviceId = this._callDeviceId(options, 'track()');
     if (!this.isActive) return false;
     if (this.debug && data && typeof data === 'object') this._checkReservedKeys(event, data);
 
@@ -2276,6 +2298,38 @@ export class Ravensight {
   }
 
   /**
+   * The device a call is about: `options.deviceId` when given (a non-empty
+   * string, else a TypeError), otherwise the client's own id. With
+   * `ownSession: false` there is no own id, so `options.deviceId` is
+   * required.
+   */
+  _callDeviceId(options, method) {
+    if (options && options.deviceId !== undefined) {
+      if (!isNonEmptyString(options.deviceId)) {
+        throw new TypeError('Ravensight: `deviceId` must be a non-empty string');
+      }
+      return options.deviceId;
+    }
+    if (!this.ownSession) {
+      throw new TypeError(
+        'Ravensight: this client has `ownSession: false`, so ' + method +
+          " needs the player's `{ deviceId }`",
+      );
+    }
+    return this.deviceId;
+  }
+
+  /** With `ownSession: false`, refuses a call that acts for the client's own player. */
+  _requireOwnSession(method) {
+    if (!this.ownSession) {
+      throw new RavensightError(
+        method + ' acts for the client\'s own player, and this client has `ownSession: false`',
+        'no_own_session',
+      );
+    }
+  }
+
+  /**
    * track() with a position for Level heatmaps. `position` is `{ x, y }` in the
    * game's own world units, y growing downward; they are sent as the reserved
    * keys rs_x and rs_y on a copy of `data`, and win over the same keys in it.
@@ -2330,7 +2384,7 @@ export class Ravensight {
    * @returns {boolean}
    */
   samplePositions(getPosition) {
-    if (typeof getPosition !== 'function' || this._disposing || this._disposed) return false;
+    if (typeof getPosition !== 'function' || this._disposing || this._disposed || !this.ownSession) return false;
     this._positionGetter = getPosition;
     this._syncPositionTimer();
     return true;
@@ -2471,6 +2525,8 @@ export class Ravensight {
       rs_stack: cutText(o.stack, MAX_STACK_CHARS),
       rs_error_type: cutText(o.errorType, MAX_ERROR_TYPE_CHARS),
     }, o.data);
+    // A server for many players never sends a trail: the one ring would mix players.
+    if (!this.ownSession && props && typeof props === 'object') delete props.rs_trail;
     return this.track(o.event || 'error', props, trackOptions);
   }
 
@@ -2702,6 +2758,8 @@ export class Ravensight {
       const origin = doc.version === 2 && group.origin && typeof group.origin === 'object' && typeof group.origin.session === 'string'
         ? group.origin : null;
       const deviceId = isNonEmptyString(group.deviceId) ? group.deviceId : this.deviceId;
+      // No own session: an event stored without a device has nobody to go as.
+      if (!this.ownSession && !isNonEmptyString(deviceId)) continue;
       for (const raw of group.events) {
         if (!raw || !isNonEmptyString(raw.event)) continue;
         // A version 1 queue may hold seconds; read them as milliseconds.
@@ -2820,7 +2878,9 @@ export class Ravensight {
 
   /** Installs or removes this client's hooks to match its state. */
   _syncErrorCapture() {
-    const want = this.captureErrors && this.errorCapture.enabled && this.isActive;
+    // Never with `ownSession: false`: a hook cannot tell which player an
+    // error belongs to, so a server reports errors with trackError(..., { deviceId }).
+    const want = this.ownSession && this.captureErrors && this.errorCapture.enabled && this.isActive;
     if (want && !this._errorHooked) {
       this._errorHooked = true;
       errorHooks.clients.add(this);
@@ -3422,10 +3482,10 @@ export class Ravensight {
       if (next && !this._consented) {
         this._consented = true;
         this._writeOptIn(true);
-        if (this.deviceId == null) this.deviceId = this._loadOrCreateDeviceId();
+        if (this.deviceId == null && this.ownSession) this.deviceId = this._loadOrCreateDeviceId();
         else if (this._deviceIdUnsaved) this._persistDeviceId(this.deviceId);
         this._deviceIdUnsaved = false;
-        if (!this._identity && this._heldAccountId == null) this._identity = this._readIdentity();
+        if (!this._identity && this._heldAccountId == null && this.ownSession) this._identity = this._readIdentity();
         this._openQueue();
       } else if (!next && this._consented) {
         this._consented = false;
@@ -3502,6 +3562,7 @@ export class Ravensight {
    */
   async setDeviceId(id) {
     if (this._disposed || this._disposing) throw new RavensightError('client disposed', 'disposed');
+    this._requireOwnSession('setDeviceId()');
     if (!isNonEmptyString(id)) {
       throw new TypeError('Ravensight: `id` must be a non-empty string');
     }
@@ -3586,6 +3647,7 @@ export class Ravensight {
    */
   async identify(accountId) {
     if (this._disposed || this._disposing) throw new RavensightError('client disposed', 'disposed');
+    this._requireOwnSession('identify()');
     const id = identifyAccountText(accountId);
     const call = ++this._identifyCalls;
     // A different account than the one stored or held: a sign-out first.
@@ -3630,6 +3692,8 @@ export class Ravensight {
    */
   async resetIdentity() {
     if (this._disposed || this._disposing) throw new RavensightError('client disposed', 'disposed');
+    // No player of its own, so no account to forget: nothing to do.
+    if (!this.ownSession) return;
     if (!this._identity && this._heldAccountId == null && !this._hasIdentityOnDisk()) return;
     this._forgetIdentity();
     await this.resetDeviceId();
@@ -3840,13 +3904,7 @@ export class Ravensight {
     if (!isNonEmptyString(token)) {
       throw new TypeError('Ravensight: `token` must be a non-empty string');
     }
-    let deviceId = this.deviceId;
-    if (options && options.deviceId !== undefined) {
-      if (!isNonEmptyString(options.deviceId)) {
-        throw new TypeError('Ravensight: `deviceId` must be a non-empty string');
-      }
-      deviceId = options.deviceId;
-    }
+    const deviceId = this._callDeviceId(options, 'joinSession()');
     if (!this._hasKey) return Promise.resolve({ joined: false, reason: 'no_key' });
     const entry = this._sessionEntry(deviceId);
     if (entry.joinedWith === token) {
@@ -4081,6 +4139,12 @@ export class Ravensight {
 
   /** Returns a valid session token for `deviceId`, creating one if needed. Deduplicated per id. */
   _ensureSession(deviceId = this.deviceId) {
+    if (!this.ownSession && !isNonEmptyString(deviceId)) {
+      // Never a session for the client itself (feedback, reports and the like).
+      const err = new RavensightError('this client has `ownSession: false`: name the player\'s device', 'no_own_session');
+      err.reason = 'no_own_session';
+      return Promise.reject(err);
+    }
     const entry = this._sessionEntry(deviceId);
     if (this.isSessionValid(deviceId)) return Promise.resolve(entry.token);
     if (entry.promise) return entry.promise;

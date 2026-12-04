@@ -140,6 +140,56 @@ process.on('SIGTERM', async () => {
 * **`dispose()` is the last flush.** Call it on shutdown. Anything it cannot
   send inside `timeoutMs` is counted in `stats.dropped`.
 
+### A server with no player of its own (`ownSession: false`)
+
+A server that only ever tracks on behalf of players has no player of its own.
+By default every client opens a session for its own device id at `init()`, so
+a server that sets `deviceId: 'my-api'` gets an empty session for that id on
+every boot. It sends no event, but it shows in the SDK status and uses one of
+the game's 60 session creations a minute. Turn it off with
+`ownSession: false`:
+
+```js
+import Ravensight, { MemoryStorage } from 'ravensight';
+
+const rs = new Ravensight({
+  ingestKey: process.env.RAVENSIGHT_KEY,
+  platform: 'server',
+  ownSession: false,
+  maxSessions: 200,
+  storage: new MemoryStorage(),
+});
+await rs.init(); // checks the settings, starts the flush timer, opens no session
+
+app.post('/match/:id/finish', async (req, res) => {
+  const player = req.user;
+  await rs.joinSession(req.body.rsToken, { deviceId: player.deviceId });
+  rs.track('match_finished', { mode: req.body.mode }, { deviceId: player.deviceId });
+  res.sendStatus(204);
+});
+```
+
+* `init()` resolves `{ trackingEnabled: true, sessionReady: false, reason:
+  'no_own_session' }`. Each player's session opens on that player's first
+  call.
+* `track()`, `trackAt()`, the typed events and `joinSession()` need the
+  player's `{ deviceId }` on every call. Without it they throw a `TypeError`
+  that says so. A `deviceId` in the constructor is refused for the same
+  reason.
+* Calls for the client's own player are refused with code `no_own_session`:
+  `identify()`, `setDeviceId()`, `resetDeviceId()`, `submitFeedback()` and
+  player reports. `samplePositions()` returns `false`, and the frame rate
+  sampling (`performance`) and the browser's automatic events stay off.
+* Automatic error capture is not installed: a hook cannot tell which player
+  an uncaught error belongs to, and nothing is ever sent under a made-up
+  device. `rs.capturingErrors` is `false`. Report an error yourself, as the
+  player it happened to, from your request handler:
+  `rs.trackError({ severity: 'error', message: err.message }, { deviceId: player.deviceId })`.
+  It never carries a trail (`rs_trail`) in this mode, so one player's events
+  can never appear on another player's error, and, like every `trackError`
+  call, it is not held to the automatic capture caps, so one player's errors
+  never silence another's.
+
 ### Joining the browser's session
 
 When the same player also runs the browser SDK, the browser can hand its
@@ -220,7 +270,8 @@ and hand written canvas games.
 | `maxQueueSize` | `500` | Offline queue cap. Oldest events are dropped first. |
 | `maxSessions` | `64` | Sessions cached at once, one per device id. The least recently used is dropped first, never the current id. |
 | `storage` | auto | Anything with `getItem` and `setItem`. Used for the device id. |
-| `deviceId` | auto | Override the generated device id entirely. |
+| `deviceId` | auto | Override the generated device id entirely. Not allowed with `ownSession: false`. |
+| `ownSession` | `true` | `false` for a server that tracks only for players: no session for the client itself, and every call names its player's `deviceId`. See [A server with no player of its own](#a-server-with-no-player-of-its-own-ownsession-false). |
 | `enabled` | `true` | Start opted out by passing `false`. |
 | `autoEvents` | `true` | Send `game_started` and `game_exited` for you, in a browser. See [Automatic events](#automatic-events). |
 | `fetch` | global | Inject a custom fetch. |
@@ -253,6 +304,7 @@ retry succeeds.
 | `offline` | No answer from the network. Retried with backoff. |
 | `rate_limited` | `429`. Retried after `Retry-After`. |
 | `session_failed` | Any other answer. Retried with backoff. |
+| `no_own_session` | `ownSession: false`: tracking is on and nothing is wrong. Each player's session opens on that player's first call. |
 
 With `invalid_key` the run ends, because a retry cannot fix a revoked,
 rotated or wrong key: the queue is cleared (counted in `stats.dropped`), the
@@ -281,7 +333,8 @@ delayed flush still reports when the thing actually happened.
 
 `deviceId` sends this one event as another device, under that id's own
 session. It must be a non-empty string or `track()` throws a `TypeError`.
-Leave it out to use the client's own id. See
+Leave it out to use the client's own id; with `ownSession: false` it is
+required. See
 [Node servers with many players](#node-servers-with-many-players).
 
 The queued data is a copy of yours carrying an `rs_event_id` (see
@@ -646,7 +699,9 @@ and `await rs.flush()` in its own handler.
 * Each page session sends at most 30 errors, at most 3 of the same error and
   at most 6 a minute. The caps belong to the client, so in Node they cover
   the life of the process, not one player. Anything past that is dropped on the device. Read
-  `rs.stats.errorsCaptured` and `rs.stats.errorsCapped`.
+  `rs.stats.errorsCaptured` and `rs.stats.errorsCapped`. With
+  `ownSession: false` nothing is captured automatically; see
+  [A server with no player of its own](#a-server-with-no-player-of-its-own-ownsession-false).
 * When the queue is full, errors are dropped before your gameplay events.
 
 ### Privacy
@@ -1189,14 +1244,18 @@ before you name your events.
 ## Development
 
 ```bash
-npm run build   # regenerate dist/index.cjs from src/index.js
-npm test        # node --test, no dependencies
+npm install          # the type checker, the only development dependency
+npm run build        # regenerate dist/ from src/index.js
+npm test             # node --test, then the type test (npm run typecheck)
+npm run site-types   # regenerate the website event types in src/site.d.ts
 ```
 
 There is no bundler. `src/index.js` is the source of truth and
 `scripts/build-cjs.mjs` strips its `export` keywords and appends a CommonJS
 footer to produce `dist/index.cjs`. The pause hook entry point,
-`src/playtestControl.js`, becomes `dist/playtest-control.cjs` the same way.
+`src/playtestControl.js`, becomes `dist/playtest-control.cjs` the same way,
+and the website section becomes `dist/site.js` and `dist/site.cjs`. The
+package itself still has no runtime dependencies.
 
 ## License
 
@@ -1315,7 +1374,7 @@ its website key is separate from every gameplay ingest key. Website mode is
 independent of the game client:
 
 ```js
-import { createSiteTracker } from 'ravensight';
+import { createSiteTracker } from 'ravensight/site';
 const site = createSiteTracker({
   key: 'gt_site_YOUR_WEBSITE_KEY',
   consent: 'opt_in',
@@ -1326,6 +1385,47 @@ const site = createSiteTracker({
 site.grantConsent();
 site.track('wishlist_click');
 ```
+
+### One install for your game and your website
+
+`ravensight/site` is the website tracker on its own: `SiteTracker`,
+`createSiteTracker` and their types, in one small file with no game client
+code, so a website bundle carries nothing it does not use. The same tracker is
+also exported from `ravensight` itself. One version of the package serves
+both your game and your website; you do not need a second, older copy for the
+site.
+
+The website tracker never captured errors, dead clicks or a stored event
+queue: those three belong to the game client, where they are on by default.
+A team upgrading the game client from an older version that wants it to
+behave as before turns them off there:
+
+```js
+const rs = new Ravensight({
+  ingestKey: 'gt_live_your_publishable_key',
+  captureErrors: false,     // no automatic error capture
+  captureDeadClicks: false, // no dead click reports
+  persistQueue: false,      // events kept in memory only
+});
+```
+
+### Typed website events
+
+The types name every registered website event (`SitePublicEvent`) and the
+properties each one accepts (`SiteEventPropertyMap`, plus the common
+`SiteCommonProperties`). In TypeScript, `site.track()` rejects a property the
+event does not register, or a value outside its list, before the code runs:
+
+```ts
+site.track('cta_dashboard_clicked', { section: 'hero' }); // registered
+site.track('wishlist_click');                              // any machine name, no properties
+site.track('wishlist_click', { section: 'hero' });         // compile error: not registered
+```
+
+The runtime check stays: a value the registry refuses, such as text that
+looks like an email, still throws a `TypeError`.
+
+### Pages, sessions and privacy
 
 Initial loads and SPA history/hash navigation record page views. Set
 `autoPageviews: false` when your router calls `site.pageView()` after a completed
@@ -1358,7 +1458,8 @@ private route prefixes with `excludedPaths: ['/settings']`. All DNT variants and
 GPC are honored. `getAttribution()` returns sanitized first/last landing and
 campaign snapshots for an explicitly separate authenticated acquisition handoff;
 it never exposes browser/account identity. Direct revisits do not overwrite the
-last campaign. The static browser module is available at `dist/site.js`.
+last campaign. The static browser module is available at `dist/site.js` (the
+`ravensight/site` entry; `dist/site.cjs` for `require`).
 
 When a page loads, the tracker asks the collector for a short-lived page token
 (`GET /site/collect/token`) and attaches it to that page's page views once it
