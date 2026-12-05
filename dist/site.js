@@ -1,6 +1,6 @@
 // Generated from src/index.js. No external imports or automatic initialization.
 
-export const DEFAULT_API_URL = 'https://api.ravensight.io/api/v1';
+const DEFAULT_API_URL = 'https://api.ravensight.io/api/v1';
 
 function utf8Bytes(text) {
   if (typeof TextEncoder === 'function') return new TextEncoder().encode(text);
@@ -30,7 +30,7 @@ function utf8Length(text) {
   return bytes;
 }
 
-export function queueKeyHash(text) {
+function queueKeyHash(text) {
   let hash = 0xcbf29ce484222325n;
   for (const byte of utf8Bytes(String(text))) {
     hash ^= BigInt(byte);
@@ -56,7 +56,7 @@ function randomId() {
   return 'x' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 }
 
-export class MemoryStorage {
+class MemoryStorage {
   constructor() {
     this._map = new Map();
   }
@@ -74,13 +74,13 @@ export class MemoryStorage {
   }
 }
 
-export function normalizeApiUrl(url) {
+function normalizeApiUrl(url) {
   const raw = String(url == null || url === '' ? DEFAULT_API_URL : url).trim();
   const trimmed = raw.replace(/\/+$/, '');
   return /\/api\/v1$/.test(trimmed) ? trimmed : trimmed + '/api/v1';
 }
 
-export function parseRetryAfterMs(value) {
+function parseRetryAfterMs(value) {
   if (value == null) return 0;
   const seconds = Number(String(value).trim());
   if (!Number.isFinite(seconds) || seconds < 0) return 0;

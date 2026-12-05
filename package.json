@@ -1,6 +1,6 @@
 {
   "name": "ravensight",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Official JavaScript SDK for Ravensight player analytics. Browser and Node, zero dependencies: sessions, batched events, offline queue.",
   "license": "MIT",
   "author": "Reality Software Entertainment",
@@ -21,6 +21,12 @@
       "import": "./src/playtestControl.js",
       "require": "./dist/playtest-control.cjs",
       "default": "./src/playtestControl.js"
+    },
+    "./site": {
+      "types": "./src/site.d.ts",
+      "import": "./dist/site.js",
+      "require": "./dist/site.cjs",
+      "default": "./dist/site.js"
     },
     "./package.json": "./package.json"
   },
@@ -55,9 +61,14 @@
   "scripts": {
     "build": "node scripts/build-cjs.mjs",
     "pretest": "node scripts/build-cjs.mjs",
-    "test": "node --test \"test/**/*.test.js\"",
+    "test": "node --test \"test/**/*.test.js\" && npm run typecheck",
+    "typecheck": "tsc -p test/types/tsconfig.json",
+    "site-types": "node scripts/site-types.mjs",
     "prepack": "node scripts/build-cjs.mjs",
     "hooks:install": "git config core.hooksPath .githooks",
     "prepare": "node -e \"try{require('child_process').execFileSync('git',['config','core.hooksPath','.githooks'],{stdio:'ignore'})}catch(e){}\""
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
   }
 }

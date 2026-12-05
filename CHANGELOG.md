@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.15.0 - 2026-12-04
+
+* `ownSession: false`, for a server that tracks only for players. `init()`
+  checks the settings and starts the flush timer but opens no session for
+  the client itself, and resolves `sessionReady: false` with reason
+  `no_own_session`. Before, a server client opened an empty session for its
+  own device id on every boot: no event, but it showed in the SDK status and
+  used one of the game's 60 session creations a minute. `track()`,
+  `trackAt()`, the typed events and `joinSession()` then need the player's
+  `{ deviceId }` on every call and throw a `TypeError` that says so without
+  it; a `deviceId` in the constructor is refused. `identify()`,
+  `setDeviceId()`, `resetDeviceId()`, feedback and player reports are refused
+  with code `no_own_session`. Automatic error capture is not installed in
+  this mode, because a hook cannot tell which player an error belongs to and
+  nothing is ever sent under a made-up device: a server reports errors with
+  `trackError(options, { deviceId })`, which in this mode never carries a
+  trail, so one player's events never appear on another player's error.
+  The default, `true`, changes nothing.
+* A new entry point, `ravensight/site`: the website tracker on its own
+  (`SiteTracker`, `createSiteTracker` and their types), one small file with
+  no game client code, as ESM (`dist/site.js`) and CommonJS
+  (`dist/site.cjs`). A test proves importing it loads that one file and
+  nothing else. `dist/site.js` now exports only those two names. One
+  version of the package now serves a game and its website; the README lists
+  the three game client options (`captureErrors`, `captureDeadClicks`,
+  `persistQueue`) a team upgrading from an older version can turn off.
+* Typed website events. `SitePublicEvent` names every registered website
+  event, `SiteEventPropertyMap` and `SiteCommonProperties` the properties
+  each accepts, and `SiteTracker.track()` rejects an unregistered property,
+  or a value outside its list, at compile time. A bare `track(name)` still
+  takes any machine name, as at runtime, and the runtime check stays.
+  `trackOutcome()` takes only the three outcomes and their own properties.
+  The types are generated from the registry the runtime checks against
+  (`node scripts/site-types.mjs`), and `npm test` now also compiles a type
+  test.
+
 ## 0.14.0 - 2026-12-03
 
 * Pause hook: game frames for the playtest. `setPlaytestFrameProvider(fn)`

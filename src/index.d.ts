@@ -70,7 +70,18 @@ export interface RavensightOptions {
   /** Offline queue cap. Oldest events are dropped first. */
   maxQueueSize?: number;
   storage?: RavensightStorage;
+  /** The client's own device id. Not allowed with `ownSession: false`. */
   deviceId?: string;
+  /**
+   * Default true. False for a server that tracks for many players: init() checks the settings and
+   * starts the flush timer but opens no session for the client itself, and track(), trackAt(), the
+   * typed events and joinSession() need a per-call `{ deviceId }` (a TypeError without it).
+   * Calls for the client's own player (identify, setDeviceId, feedback, reports) are refused with
+   * code `no_own_session`. Automatic error capture is not installed (a hook cannot tell which player
+   * an error belongs to): report errors with `trackError(options, { deviceId })`, which never
+   * carries a trail in this mode.
+   */
+  ownSession?: boolean;
   /** Sessions cached at once, one per device id, least recently used dropped first. Default 64. */
   maxSessions?: number;
   enabled?: boolean;
@@ -255,7 +266,9 @@ export type InitReason =
   | 'disabled'
   | 'offline'
   | 'rate_limited'
-  | 'session_failed';
+  | 'session_failed'
+  /** `ownSession: false`: tracking is on, and each player's session opens on that player's first call. */
+  | 'no_own_session';
 
 export interface InitResult {
   trackingEnabled: boolean;
@@ -366,8 +379,10 @@ export declare class Ravensight {
   constructor(options?: RavensightOptions);
 
   readonly apiUrl: string;
-  /** null while inert, and with consent 'opt_in' before the first yes. */
+  /** null while inert, with consent 'opt_in' before the first yes, and always with `ownSession: false`. */
   readonly deviceId: string | null;
+  /** False when the client opens no session of its own and every call names its player. */
+  readonly ownSession: boolean;
   readonly consent: ConsentMode;
   readonly distribution: string | null;
   readonly optional: boolean;
@@ -404,7 +419,7 @@ export declare class Ravensight {
   /**
    * Queues an event; its data is a copy carrying rs_event_id. Returns false when tracking is off or the
    * data is over MAX_EVENT_BYTES as JSON (dropped, warned once). Throws TypeError when options.deviceId
-   * is given and is not a non-empty string.
+   * is given and is not a non-empty string, or is missing on a client with `ownSession: false`.
    */
   track(event: string, data?: Record<string, unknown>, options?: TrackOptions): boolean;
   /**
@@ -540,41 +555,5 @@ export type JoinResult =
     };
 
 export default Ravensight;
-/** Browser website mode uses a site key, without a game/player identity. */
-export interface SiteTrackerOptions {
-  key: string;
-  apiUrl?: string;
-  consent?: 'opt_in' | 'opt_out';
-  heatmaps?: boolean;
-  /** Extra bounded engagement summaries consume one event each. Off by default. */
-  engagement?: boolean;
-  /** Disable automatic initial/history pageviews when a router calls pageView(). */
-  autoPageviews?: boolean;
-  /** Explicit registered signup/checkout outcomes only. No page, DOM or attribution capture. */
-  outcomesOnly?: boolean;
-  excludedPaths?: string[];
-  /** Ask the collector for a signed page token when a page loads and attach it to page views (default true). The server bills a page view only when its token was held at least a second. */
-  pageToken?: boolean;
-  storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
-  fetch?: typeof fetch;
-}
-export class SiteTracker {
-  constructor(options: SiteTrackerOptions);
-  readonly paused: boolean;
-  track(name: string, properties?: Record<string, string | number | boolean>): boolean;
-  trackOutcome(name: 'signup_form_viewed' | 'signup_failed' | 'checkout_failed', properties?: Record<string, string | number | boolean>): boolean;
-  getAttribution(): { first: SiteAttributionTouch; last: SiteAttributionTouch } | null;
-  pageView(): boolean;
-  grantConsent(): boolean;
-  optOut(): void;
-  reset(): boolean;
-  resume(): boolean;
-  flush(options?: { keepalive?: boolean }): Promise<boolean>;
-  destroy(): void;
-}
-export function createSiteTracker(options: SiteTrackerOptions): SiteTracker;
-export interface SiteAttributionTouch {
-  landingPage: string;
-  referrer: string;
-  campaign: Partial<Record<'utm_source' | 'utm_medium' | 'utm_campaign' | 'utm_content' | 'utm_term' | 'utm_id' | 'utm_source_platform' | 'gclid' | 'gbraid' | 'wbraid' | 'fbclid' | 'msclkid' | 'ttclid' | 'rs_link', string>>;
-}
+// Website analytics: the same tracker the 'ravensight/site' entry exports on its own.
+export * from './site.js';

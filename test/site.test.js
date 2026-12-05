@@ -1,6 +1,8 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-const { createSiteTracker, SiteTracker, MemoryStorage } = await import(process.env.SITE_TEST_BUNDLE === '1' ? '../dist/site.js' : '../src/index.js');
+// SITE_TEST_BUNDLE=1 runs every case against the `ravensight/site` entry (test/site-entry.test.js does).
+const { createSiteTracker, SiteTracker } = await import(process.env.SITE_TEST_BUNDLE === '1' ? 'ravensight/site' : '../src/index.js');
+const { MemoryStorage } = await import('../src/index.js');
 const key = 'gt_site_abcdefghijklmnopqrstuvwx';
 const trackers = [];
 const previousWindow = globalThis.window;
