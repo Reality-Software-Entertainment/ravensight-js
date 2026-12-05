@@ -101,7 +101,7 @@ test('init assumes tracking is enabled when settings are unreachable', async (t)
   const rs = makeClient(server);
   const result = await rs.init();
 
-  assert.deepEqual(result, { trackingEnabled: true, sessionReady: true, reason: null });
+  assert.deepEqual(result, { trackingEnabled: true, sessionReady: true, reason: null, ready: true });
   assert.equal(server.requestsTo('/api/v1/session').length, 1);
 
   const sessionReq = server.requestsTo('/api/v1/session')[0];
@@ -133,7 +133,7 @@ test('an invalid key on POST /session ends the run: queue cleared, no retry, one
   const rs = makeClient(server, { autoFlushMs: 60000 });
   rs.track('before', { i: 0 });
   const result = await rs.init();
-  assert.deepEqual(result, { trackingEnabled: false, sessionReady: false, reason: 'invalid_key' });
+  assert.deepEqual(result, { trackingEnabled: false, sessionReady: false, reason: 'invalid_key', ready: false });
   assert.equal(rs._timer, null, 'the flush timer is stopped');
   assert.equal(rs.retryInMs, 0, 'no backoff is scheduled');
   assert.equal(rs.stats.lastError.code, 'invalid_key');
@@ -166,7 +166,7 @@ test('a 401 or 403 on the settings check ends the run before any session', async
     const rs = makeClient(server, { autoFlushMs: 60000 });
     rs.track('before');
     const result = await rs.init();
-    assert.deepEqual(result, { trackingEnabled: false, sessionReady: false, reason: 'invalid_key' });
+    assert.deepEqual(result, { trackingEnabled: false, sessionReady: false, reason: 'invalid_key', ready: false });
     assert.equal(server.requestsTo('/api/v1/session').length, 0, 'no session is opened');
     assert.equal(rs.queue.length, 0);
     assert.equal(rs._timer, null);
@@ -216,7 +216,7 @@ test('init reports rate_limited and honors Retry-After on POST /session', async 
   const clock = fakeClock();
   const rs = makeClient(server, { now: clock });
   const result = await rs.init();
-  assert.deepEqual(result, { trackingEnabled: true, sessionReady: false, reason: 'rate_limited' });
+  assert.deepEqual(result, { trackingEnabled: true, sessionReady: false, reason: 'rate_limited', ready: false });
   assert.equal(rs.retryInMs, 3000);
   assert.deepEqual(rs.stats.lastError, { code: 'rate_limited', status: 429, at: clock() });
   await rs.dispose({ flush: false });
@@ -233,7 +233,7 @@ test('init reports offline when the network is down', async (t) => {
     },
   });
   const result = await rs.init();
-  assert.deepEqual(result, { trackingEnabled: true, sessionReady: false, reason: 'offline' });
+  assert.deepEqual(result, { trackingEnabled: true, sessionReady: false, reason: 'offline', ready: false });
   assert.equal(rs.stats.lastError.code, 'offline');
   assert.equal(rs.stats.lastError.status, 0);
   await rs.dispose({ flush: false });
@@ -272,7 +272,7 @@ test('a 403 tracking_disabled on POST /session flips the kill switch locally', a
   const rs = makeClient(server, { autoFlushMs: 60000 });
   rs.track('queued');
   const result = await rs.init();
-  assert.deepEqual(result, { trackingEnabled: false, sessionReady: false, reason: 'tracking_disabled' });
+  assert.deepEqual(result, { trackingEnabled: false, sessionReady: false, reason: 'tracking_disabled', ready: false });
   assert.equal(rs.trackingEnabled, false);
   assert.equal(rs.isActive, false);
   assert.equal(rs.queue.length, 0);
@@ -1566,7 +1566,7 @@ test('a 403 playtest_job_closed is fatal: tracking stops and the timer with it',
   const rs = makeClient(server, { storage, autoFlushMs: 60000 });
   rs.track('queued');
   const result = await rs.init();
-  assert.deepEqual(result, { trackingEnabled: false, sessionReady: false, reason: 'tracking_disabled' });
+  assert.deepEqual(result, { trackingEnabled: false, sessionReady: false, reason: 'tracking_disabled', ready: false });
   assert.equal(rs.stats.lastError.code, 'playtest_job_closed');
   assert.equal(rs._timer, null);
   assert.equal(rs.queue.length, 0);
@@ -1887,7 +1887,7 @@ test('init() on a disabled client makes no network call; setEnabled(true) then i
     },
   });
   const res = await rs.init();
-  assert.deepEqual(res, { trackingEnabled: false, sessionReady: false, reason: 'disabled' });
+  assert.deepEqual(res, { trackingEnabled: false, sessionReady: false, reason: 'disabled', ready: false });
   assert.deepEqual(await rs.flush(), { sent: 0, queued: 0, skipped: 'inactive' });
   assert.equal(calls, 0);
   assert.equal(server.state.requests.length, 0);

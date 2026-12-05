@@ -35,26 +35,44 @@ test('site mode validates options and leaves game identity separate', () => {
   assert.equal(site._queue[0].timestamp > 1000000000000, true);
   assert.throws(() => site.track('typed text'), TypeError); assert.throws(() => site.track('click', { email: 'private' }), TypeError);
 });
-test('public marketing events preserve bounded campaign and decision dimensions without accepting personal fields', () => {
+test('standard studio-site events keep bounded dimensions without accepting personal fields', () => {
   browser(); const site = tracker();
   const cases = [
-    ['ad_school_searched', { found: true }],
-    ['ad_school_picked', { classification: '6A', locked: false }],
-    ['ad_cta_clicked', { placement: 'job_card_subscribe', picked: true, locked: true }],
-    ['ad_landing_viewed', { source: 'direct', medium: 'cpc', campaign: 'launch-2026', content: 'coach_ad.2' }],
+    ['press_kit_action', { action: 'download', asset: 'press_kit', location: 'body' }],
+    ['trailer_played', { trailer_id: 'launch-trailer', location: 'hero', autoplay: false }],
+    ['wishlist_clicked', { store: 'pc_store', location: 'header', catalog_id: '42' }],
+    ['landing_cta_clicked', { cta_location: 'hero', destination: '/play' }],
+    ['content_link_click', { content_id: 'devlog-7', section: 'blog', action: 'open' }],
   ];
   for (const [name, properties] of cases) {
     assert.equal(site.track(name, properties), true);
     assert.deepEqual(site._queue.at(-1).properties, properties);
   }
   for (const [name, properties] of [
-    ['ad_school_searched', { query: 'private search' }],
-    ['ad_school_picked', { classification: '7A', locked: false }],
-    ['ad_cta_clicked', { placement: 'unregistered' }],
-    ['ad_landing_viewed', { campaign: 'person@example.test' }],
-    ['ad_landing_viewed', { source: 'phc_private' }],
-    ['ad_landing_viewed', { content: 'x'.repeat(61) }],
+    ['press_kit_action', { action: 'print' }],
+    ['press_kit_action', { asset: 'contract' }],
+    ['trailer_played', { trailer_id: 'person@example.test' }],
+    ['trailer_played', { autoplay: 'yes' }],
+    ['wishlist_clicked', { store: 'Bearer secret' }],
+    ['wishlist_clicked', { catalog_id: 'abc' }],
   ]) assert.throws(() => site.track(name, properties), TypeError);
+});
+test('the public registry carries no first-party company events or properties', () => {
+  browser(); const site = tracker();
+  // Ravensight's and RealitySE's own website events live only on our own
+  // sites' registry: here they are unregistered names, so properties are refused.
+  for (const [name, properties] of [
+    ['ad_school_searched', { found: true }],
+    ['ad_school_picked', { classification: '6A' }],
+    ['ad_cta_clicked', { placement: 'hero' }],
+    ['ad_landing_viewed', { source: 'direct' }],
+    ['cta_dashboard_clicked', { section: 'hero' }],
+    ['cta_docs_clicked', { section: 'hero' }],
+    ['sdk_repo_clicked', { repo: 'ravensight-js' }],
+    ['landing_stage_selected', { stage: 'build' }],
+    ['landing_cta_clicked', { product: 'ravensight' }],
+  ]) assert.throws(() => site.track(name, properties), TypeError, name);
+  assert.equal(site.track('pricing_viewed'), true, 'a bare name with no properties stays allowed, as for any name');
 });
 test('a navigation click belongs to the departing page even when its handler changes route before bubbling', () => {
   const win = browser(), site = tracker({ heatmaps: true });
@@ -206,19 +224,19 @@ test('large summaries split under the collector body bound and rate limits respe
 
 test('registered public properties retain dimensions without accepting identity or free text', () => {
   browser(); const site = tracker();
-  assert.equal(site.track('cta_dashboard_clicked', { section: 'hero', product: 'ravensight', surface: 'marketing' }), true);
-  assert.deepEqual(site._queue.at(-1).properties, { section: 'hero', product: 'ravensight', surface: 'marketing' });
+  assert.equal(site.track('navigation_click', { location: 'header', route: 'games', surface: 'website' }), true);
+  assert.deepEqual(site._queue.at(-1).properties, { location: 'header', route: 'games', surface: 'website' });
   assert.equal(site.track('custom_named_action'), true);
   for (const [name, properties] of [
-    ['custom_named_action', { section: 'hero' }], ['cta_dashboard_clicked', { email: 'private@example.test' }],
-    ['cta_dashboard_clicked', { section: 'typed personal text' }], ['cta_dashboard_clicked', { section: { text: 'secret' } }],
-    ['landing_stage_selected', { stage_number: NaN }], ['landing_stage_selected', { stage_number: 0 }],
+    ['custom_named_action', { section: 'hero' }], ['landing_section_viewed', { email: 'private@example.test' }],
+    ['landing_section_viewed', { section: 'typed personal text' }], ['landing_section_viewed', { section: { text: 'secret' } }],
+    ['landing_faq_opened', { question_number: NaN }], ['landing_faq_opened', { question_number: 0 }],
     ['landing_cta_clicked', { destination: '/auth/reset/secret' }], ['landing_cta_clicked', { destination: '/profile/person%40mail.test' }],
-    ['landing_cta_clicked', { destination: '/signup?token=private' }], ['cta_dashboard_clicked', { section: 'gt_ingest_secret' }],
+    ['landing_cta_clicked', { destination: '/signup?token=private' }], ['landing_section_viewed', { section: 'gt_ingest_secret' }],
   ]) assert.throws(() => site.track(name, properties), TypeError);
-  assert.throws(() => site.track('cta_dashboard_clicked', JSON.parse('{"__proto__":"bad"}')), TypeError);
-  const fields = { repo: 'ravensight-js' }; site.track('sdk_repo_clicked', fields); fields.repo = 'mutated';
-  assert.equal(site._queue.at(-1).properties.repo, 'ravensight-js');
+  assert.throws(() => site.track('landing_section_viewed', JSON.parse('{"__proto__":"bad"}')), TypeError);
+  const fields = { content_id: 'devlog-1' }; site.track('content_link_click', fields); fields.content_id = 'mutated';
+  assert.equal(site._queue.at(-1).properties.content_id, 'devlog-1');
 });
 
 test('attribution keeps all approved campaign fields, first touch, and latest tagged snapshot', () => {
@@ -439,7 +457,7 @@ test('explicit outcome-only mode never observes auth URLs, referrers, fields or 
   assert.throws(() => site.track('cta_docs_clicked'), TypeError);
   assert.throws(() => site.trackOutcome('cta_docs_clicked'), TypeError);
   assert.throws(() => site.trackOutcome('signup_failed', { code: 'private email' }), TypeError);
-  assert.throws(() => site.trackOutcome('signup_failed', { code: 'network', product: 'realityse' }), TypeError);
+  assert.throws(() => site.trackOutcome('signup_failed', { code: 'network', surface: 'website' }), TypeError);
   assert.throws(() => tracker({ outcomesOnly: true, heatmaps: true }), TypeError);
   assert.throws(() => tracker({ outcomesOnly: 'true' }), TypeError);
   win.document.visibilityState = 'hidden'; win.document.dispatch('visibilitychange');

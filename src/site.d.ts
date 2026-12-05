@@ -60,7 +60,7 @@ export declare class SiteTracker {
 export declare function createSiteTracker(options: SiteTrackerOptions): SiteTracker;
 
 // BEGIN GENERATED website events: node scripts/site-types.mjs
-// From the public events contract, version 3. Edit the registry, never this block.
+// From the public events contract, version 4. Edit the registry, never this block.
 
 /** Every registered website event name. */
 export type SitePublicEvent =
@@ -79,28 +79,21 @@ export type SitePublicEvent =
   | 'page_not_found'
   | 'diagnostic'
   | 'website_error'
-  | 'cta_dashboard_clicked'
-  | 'cta_docs_clicked'
-  | 'sdk_repo_clicked'
-  | 'pricing_viewed'
   | 'landing_page_viewed'
   | 'landing_cta_clicked'
-  | 'landing_stage_selected'
   | 'landing_faq_opened'
   | 'landing_section_viewed'
-  | 'ad_school_searched'
-  | 'ad_school_picked'
-  | 'ad_cta_clicked'
-  | 'ad_landing_viewed'
   | 'download'
-  | 'outbound_click';
+  | 'outbound_click'
+  | 'press_kit_action'
+  | 'trailer_played'
+  | 'wishlist_clicked';
 
 /** Outcomes only a tracker made with `outcomesOnly: true` records, through trackOutcome(). */
 export type SiteOutcomeEvent = 'signup_form_viewed' | 'signup_failed' | 'checkout_failed';
 
 /** Properties any registered event sent with track() may carry. */
 export interface SiteCommonProperties {
-  product?: 'realityse' | 'ravensight';
   surface?: 'marketing' | 'website' | 'docs' | 'blog';
   landing_page?: string;
   landing_version?: string;
@@ -157,56 +150,23 @@ export interface SiteEventPropertyMap {
   };
   diagnostic: {
     error_code?: 'type_error' | 'range_error' | 'syntax_error' | 'reference_error' | 'network' | 'unknown';
-    component?: 'runtime' | 'promise' | 'auth' | 'play_catalog' | 'play_transport' | 'form';
+    component?: 'runtime' | 'promise' | 'auth' | 'form';
   };
   website_error: {
     fingerprint?: string;
     error_code?: 'type_error' | 'range_error' | 'syntax_error' | 'reference_error' | 'network' | 'unknown';
-    component?: 'runtime' | 'promise' | 'auth' | 'play_catalog' | 'play_transport' | 'form';
+    component?: 'runtime' | 'promise' | 'auth' | 'form';
   };
-  cta_dashboard_clicked: {
-    section?: string;
-    cta_location?: string;
-  };
-  cta_docs_clicked: {
-    section?: string;
-  };
-  sdk_repo_clicked: {
-    repo?: string;
-  };
-  pricing_viewed: {};
   landing_page_viewed: {};
   landing_cta_clicked: {
     cta_location?: string;
     destination?: string;
-  };
-  landing_stage_selected: {
-    stage?: string;
-    stage_number?: number;
   };
   landing_faq_opened: {
     question_number?: number;
   };
   landing_section_viewed: {
     section?: string;
-  };
-  ad_school_searched: {
-    found?: boolean;
-  };
-  ad_school_picked: {
-    classification?: '1A' | '2A' | '3A' | '4A' | '5A' | '6A';
-    locked?: boolean;
-  };
-  ad_cta_clicked: {
-    placement?: 'hero' | 'job_card_free' | 'job_card' | 'job_card_subscribe' | 'finish' | 'sticky';
-    picked?: boolean;
-    locked?: boolean;
-  };
-  ad_landing_viewed: {
-    source?: string;
-    medium?: string;
-    campaign?: string;
-    content?: string;
   };
   download: {
     catalog_id?: string;
@@ -215,6 +175,21 @@ export interface SiteEventPropertyMap {
   outbound_click: {
     destination?: string;
     location?: 'header' | 'footer' | 'body' | 'hero' | 'sidebar' | 'inline' | 'bottom' | 'nav';
+  };
+  press_kit_action: {
+    action?: 'view' | 'download' | 'copy';
+    asset?: 'press_kit' | 'fact_sheet' | 'logo' | 'screenshot' | 'key_art' | 'trailer' | 'other';
+    location?: 'header' | 'footer' | 'body' | 'hero' | 'sidebar' | 'inline' | 'bottom' | 'nav';
+  };
+  trailer_played: {
+    trailer_id?: string;
+    location?: 'header' | 'footer' | 'body' | 'hero' | 'sidebar' | 'inline' | 'bottom' | 'nav';
+    autoplay?: boolean;
+  };
+  wishlist_clicked: {
+    store?: string;
+    location?: 'header' | 'footer' | 'body' | 'hero' | 'sidebar' | 'inline' | 'bottom' | 'nav';
+    catalog_id?: string;
   };
 }
 // END GENERATED website events

@@ -128,7 +128,7 @@ test('no key: inert, no storage writes, no fetch, no timer, no listeners, one wa
     assert.equal(rs.isActive, false);
     assert.equal(rs.deviceId, null, 'no device id is made');
     assert.deepEqual(rs.queue, [], 'no game_started');
-    assert.deepEqual(await rs.init(), { trackingEnabled: false, sessionReady: false, reason: 'no_key' });
+    assert.deepEqual(await rs.init(), { trackingEnabled: false, sessionReady: false, reason: 'no_key', ready: false });
     assert.equal(rs._timer, null, 'no timer');
     assert.equal(rs.track('anything', { a: 1 }), false);
     assert.equal((await rs.flush()).skipped, 'inactive');
@@ -174,7 +174,7 @@ test('a key and nothing else behaves as before: opt_out, no ravensight_optin, de
   const own = () => storage.writes.filter((w) => !w[1].startsWith('ravensight_queue_'));
   assert.deepEqual(own(), [['set', 'ravensight_device_id', rs.deviceId]]);
   const result = await rs.init();
-  assert.deepEqual(result, { trackingEnabled: true, sessionReady: true, reason: null });
+  assert.deepEqual(result, { trackingEnabled: true, sessionReady: true, reason: null, ready: true });
   assert.equal(rs.isEnabled(), true);
   rs.setEnabled(false);
   rs.setEnabled(true);
@@ -196,7 +196,7 @@ test('opt_in before the yes: no device id, no storage writes, no request, events
   assert.equal(rs.isEnabled(), false);
   assert.deepEqual(rs.queue, [], 'no game_started before the yes');
   assert.equal(browser.listenerCount(), 0, 'no listeners before the yes');
-  assert.deepEqual(await rs.init(), { trackingEnabled: false, sessionReady: false, reason: 'no_consent' });
+  assert.deepEqual(await rs.init(), { trackingEnabled: false, sessionReady: false, reason: 'no_consent', ready: false });
   assert.equal(rs.track('dropped', { a: 1 }), false);
   assert.deepEqual(rs.queue, []);
   await assert.rejects(rs.session(), (e) => e.code === 'no_consent');

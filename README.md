@@ -159,7 +159,8 @@ const rs = new Ravensight({
   maxSessions: 200,
   storage: new MemoryStorage(),
 });
-await rs.init(); // checks the settings, starts the flush timer, opens no session
+const { ready, reason } = await rs.init(); // checks the settings, starts the flush timer, opens no session
+if (!ready) console.warn('Ravensight is not tracking:', reason); // reason 'no_own_session' is ready
 
 app.post('/match/:id/finish', async (req, res) => {
   const player = req.user;
@@ -170,8 +171,12 @@ app.post('/match/:id/finish', async (req, res) => {
 ```
 
 * `init()` resolves `{ trackingEnabled: true, sessionReady: false, reason:
-  'no_own_session' }`. Each player's session opens on that player's first
-  call.
+  'no_own_session', ready: true }`. Each player's session opens on that
+  player's first call. Check `ready`, not `sessionReady` or `reason`: it is
+  true on this healthy start and false only when the client cannot send.
+* The queue stays in memory by default (`persistQueue` defaults to `false`
+  here), so a server's processes do not each write a queue file. Pass
+  `persistQueue: true` to keep it on disk across restarts.
 * `track()`, `trackAt()`, the typed events and `joinSession()` need the
   player's `{ deviceId }` on every call. Without it they throw a `TypeError`
   that says so. A `deviceId` in the constructor is refused for the same
@@ -281,16 +286,22 @@ and hand written canvas games.
 | `captureErrors` | `true` | Capture errors automatically. `false` opts this client out. See [Automatic error capture](#automatic-error-capture). |
 | `captureDeadClicks` | `true` | In a browser, report a click on a button that changes nothing for 2 seconds. |
 | `captureRequestHosts` | `[]` | Hosts outside your page's own site whose failed requests may be captured: `'api.partner.io'`, or `'*.cdn.example'` for its subdomains. |
+| `ignoreRequestStatuses` | `[]` | 4xx statuses your game expects, such as `[401, 402, 409]`: a request that fails with one is never captured, so never sent or billed. Whole numbers from 400 to 499 only; anything else throws a `TypeError`. See [Games on a REST backend](#games-on-a-rest-backend). |
+| `persistQueue` | `true`, or `false` with `ownSession: false` | Keep the queue in storage (a `localStorage` entry in a browser, a file in Node) so events survive a reload, a crash or a lost network. `false` keeps it in memory only. An explicit `true` always wins. |
 
 Read `rs.capturingErrors` to see whether this client's error hooks are in.
 
 ### `await rs.init()`
 
 Reads `GET /settings` for the kill switch, then opens a session with
-`POST /session`. Returns `{ trackingEnabled, sessionReady, reason }`. It never
+`POST /session`. Returns `{ trackingEnabled, sessionReady, reason, ready }`. It never
 throws on a network failure: if the settings call fails the SDK assumes
 tracking is on, and if the session call fails events keep queueing until a
 retry succeeds.
+
+`ready` is the one flag to check: `true` when tracking is on and the client
+can send, with its own session open or as a server with `ownSession: false`
+(reason `no_own_session`). Since 0.16.0.
 
 `reason` is `null` when the session is ready, otherwise one of:
 
@@ -728,10 +739,31 @@ your `track` calls by name, `console.warn` and `console.error` lines, and page
 navigations, each with the milliseconds since the client started. It is kept
 in memory only, sent only with an error, and on at most 10 errors a session.
 
+### Games on a REST backend
+
+A game whose own API answers `401` when a login expires, `402` when a
+purchase needs funds or `409` on a save conflict sends one `warning` event for
+each by default, because every same-site 4xx is captured. When those answers
+are part of the game's normal flow, list them:
+
+```js
+const rs = new Ravensight({
+  ingestKey: 'gt_pub_your_key',
+  ignoreRequestStatuses: [401, 402, 409],
+});
+```
+
+A request that fails with a listed status is dropped before anything else
+happens: it is not queued, not sent and not billed, and it does not use the
+device caps. Every other 4xx is still a `warning`. Only 400 to 499 can be
+listed: a 5xx or a network failure is always a real failure and is always
+captured, and any other value throws a `TypeError` when the client is made.
+
 ### Turning it off
 
 * For one build: `new Ravensight({ captureErrors: false })`.
 * Dead clicks only: `captureDeadClicks: false`.
+* Expected 4xx answers only: `ignoreRequestStatuses: [401, 409]`.
 * For the whole game, without a new build: switch error capture off in the
   game's settings on the dashboard. The SDK reads it from Ravensight's answer.
 
@@ -1244,10 +1276,12 @@ before you name your events.
 ## Development
 
 ```bash
-npm install          # the type checker, the only development dependency
+npm install          # the type checker and the bundler the tests build a browser bundle with
 npm run build        # regenerate dist/ from src/index.js
 npm test             # node --test, then the type test (npm run typecheck)
 npm run site-types   # regenerate the website event types in src/site.d.ts
+node scripts/site-registry.mjs <platform>/src/services/coreAnalytics/public-events.json
+                     # copy the website event registry's public subset into src/index.js
 ```
 
 There is no bundler. `src/index.js` is the source of truth and
@@ -1256,6 +1290,12 @@ footer to produce `dist/index.cjs`. The pause hook entry point,
 `src/playtestControl.js`, becomes `dist/playtest-control.cjs` the same way,
 and the website section becomes `dist/site.js` and `dist/site.cjs`. The
 package itself still has no runtime dependencies.
+
+Browser bundlers (Vite, Rolldown, Rollup, webpack, esbuild) build every
+entry with no warning. The SDK loads Node built-ins only on Node paths and
+never through a string literal `import('node:...')`, so a bundler neither
+resolves nor externalizes them. `test/browser-bundle.test.js` fails if a
+literal one comes back and bundles each entry for the browser.
 
 ## License
 
@@ -1417,13 +1457,28 @@ properties each one accepts (`SiteEventPropertyMap`, plus the common
 event does not register, or a value outside its list, before the code runs:
 
 ```ts
-site.track('cta_dashboard_clicked', { section: 'hero' }); // registered
-site.track('wishlist_click');                              // any machine name, no properties
-site.track('wishlist_click', { section: 'hero' });         // compile error: not registered
+site.track('wishlist_clicked', { store: 'pc_store', location: 'hero' }); // registered
+site.track('menu_opened');                                 // any machine name, no properties
+site.track('menu_opened', { section: 'hero' });            // compile error: not registered
 ```
 
 The runtime check stays: a value the registry refuses, such as text that
 looks like an email, still throws a `TypeError`.
+
+Registered events for a studio website include page and link actions
+(`navigation_click`, `game_link_click`, `content_link_click`, `download`,
+`outbound_click`), landing pages (`landing_page_viewed`,
+`landing_cta_clicked`, `landing_faq_opened`, `landing_section_viewed`),
+forms, errors, and since 0.16.0 three common to game websites:
+
+| Event | Properties |
+| --- | --- |
+| `press_kit_action` | `action`: `view`, `download` or `copy`; `asset`: `press_kit`, `fact_sheet`, `logo`, `screenshot`, `key_art`, `trailer` or `other`; `location` |
+| `trailer_played` | `trailer_id` (a short id of your choosing); `location`; `autoplay` (true or false) |
+| `wishlist_clicked` | `store` (a short token of your choosing, such as `pc_store`); `location`; `catalog_id` (digits) |
+
+`location` is one of `header`, `footer`, `body`, `hero`, `sidebar`, `inline`,
+`bottom` or `nav`.
 
 ### Pages, sessions and privacy
 
@@ -1431,7 +1486,7 @@ Initial loads and SPA history/hash navigation record page views. Set
 `autoPageviews: false` when your router calls `site.pageView()` after a completed
 navigation. Custom events accept machine names. Registered actions can carry
 their approved scalar dimensions, for example
-`site.track('cta_dashboard_clicked', { section: 'hero' })`. Unknown property
+`site.track('trailer_played', { trailer_id: 'launch', location: 'hero' })`. Unknown property
 names, free text, account details and form values are rejected. Sessions expire
 after 30 minutes of inactivity. Website mode uses no cookies, honors Do Not
 Track and Global Privacy Control, and stores only random browser/session IDs in

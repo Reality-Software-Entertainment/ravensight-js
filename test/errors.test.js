@@ -492,6 +492,58 @@ test('4xx is a warning, a network failure is an error, and the rejection reaches
   assert.equal(down.rs_severity, 'error');
 });
 
+test('ignoreRequestStatuses: a listed 4xx is never captured, sent or billed; other 4xx, 5xx and network still are', async (t) => {
+  const dom = withDom(t);
+  const { rs, server } = await startCapturing(t, dom, {}, { ignoreRequestStatuses: [401, 402, 409] });
+  assert.deepEqual(rs.ignoreRequestStatuses, [401, 402, 409]);
+  for (const [path, status] of [['/api/me', 401], ['/api/buy/7', 402], ['/api/save/3', 409], ['/api/missing', 404], ['/api/crash', 500], ['/api/down', 'network']]) {
+    dom.routes.set('https://game.example.com' + path, status);
+  }
+  const answers = [];
+  for (const path of ['/api/me', '/api/buy/7', '/api/save/3', '/api/missing', '/api/crash']) {
+    answers.push((await fetch('https://game.example.com' + path)).status);
+  }
+  await assert.rejects(fetch('https://game.example.com/api/down'), /Failed to fetch/);
+  assert.deepEqual(answers, [401, 402, 409, 404, 500], 'the game still sees every answer');
+  // XHR goes through the same check.
+  const xhr = new XMLHttpRequest();
+  xhr.open('GET', 'https://game.example.com/api/me');
+  xhr.send();
+  dom.xhrs.at(-1).finish(401);
+  await tick();
+  assert.deepEqual(errors(rs).map((e) => e.rs_message), [
+    'GET game.example.com/api/missing 404',
+    'GET game.example.com/api/crash 500',
+    'GET game.example.com/api/down network',
+  ]);
+  assert.equal(rs.stats.errorsCaptured, 3);
+  assert.equal(rs.stats.errorsCapped, 0, 'an ignored status is not a capped capture: it never reaches the caps');
+  await rs.flush();
+  const sent = server.requestsTo('/api/v1/track/batch').flatMap((r) => r.body.events).filter((e) => e.event === 'error');
+  assert.equal(sent.length, 3, 'nothing is sent, so nothing is billed, for an ignored status');
+});
+
+test('ignoreRequestStatuses defaults to none, so every same-site 4xx is still captured', async (t) => {
+  const dom = withDom(t);
+  const { rs } = await startCapturing(t, dom);
+  assert.deepEqual(rs.ignoreRequestStatuses, []);
+  dom.routes.set('https://game.example.com/api/me', 401);
+  await fetch('https://game.example.com/api/me');
+  await tick();
+  assert.deepEqual(errors(rs).map((e) => [e.rs_message, e.rs_severity]), [['GET game.example.com/api/me 401', 'warning']]);
+});
+
+test('ignoreRequestStatuses refuses anything but whole 4xx numbers: 5xx and network failures cannot be ignored', () => {
+  const make = (value) => new Ravensight({ optional: true, ignoreRequestStatuses: value });
+  for (const bad of [[500], [503], [0], [399], [600], [401.5], ['401'], [null], 401, '401', {}]) {
+    assert.throws(() => make(bad), TypeError, JSON.stringify(bad));
+  }
+  assert.deepEqual(make([409, 401, 409]).ignoreRequestStatuses, [409, 401]);
+  assert.deepEqual(make(undefined).ignoreRequestStatuses, []);
+  assert.deepEqual(make(null).ignoreRequestStatuses, []);
+  assert.equal(Object.isFrozen(make([401]).ignoreRequestStatuses), true);
+});
+
 test('a relative URL and a Request object are read without touching the body', async (t) => {
   const dom = withDom(t);
   const { rs } = await startCapturing(t, dom);

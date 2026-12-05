@@ -7,7 +7,7 @@
  * Docs: https://ravensight.io/docs/
  */
 
-const VERSION = '0.15.0';
+const VERSION = '0.16.0';
 
 const DEFAULT_API_URL = 'https://api.ravensight.io/api/v1';
 
@@ -1247,6 +1247,41 @@ function describeRequest(input, init) {
   return { url, method: (method || 'GET').toUpperCase(), signal };
 }
 
+/**
+ * The init() answer. `ready` is the one flag a caller needs: tracking is on and
+ * the client can send, either with its own session open or as a server
+ * (`ownSession: false`) that opens one per player on that player's first call.
+ */
+function initResult(trackingEnabled, sessionReady, reason) {
+  return {
+    trackingEnabled,
+    sessionReady,
+    reason,
+    ready: trackingEnabled && (sessionReady || reason === 'no_own_session'),
+  };
+}
+
+/** `ignoreRequestStatuses`: a frozen list of whole numbers from 400 to 499, or a TypeError. */
+function readIgnoredStatuses(value) {
+  if (value == null) return Object.freeze([]);
+  if (!Array.isArray(value) || !value.every((status) => Number.isInteger(status) && status >= 400 && status <= 499)) {
+    throw new TypeError('Ravensight: `ignoreRequestStatuses` must be an array of 4xx statuses (400 to 499); 5xx and network failures are always captured');
+  }
+  return Object.freeze([...new Set(value)]);
+}
+
+/**
+ * A Node built-in loaded at run time, only on a path a browser never takes.
+ * The specifier is built, not a string literal, so a browser bundler (Vite,
+ * Rolldown, Rollup, webpack, esbuild) neither resolves nor externalizes it and
+ * prints no warning; the comments silence the two that would note a variable
+ * import. In Node it loads exactly the built-in `node:<name>`.
+ */
+function importNodeBuiltin(name) {
+  const specifier = 'node:' + name;
+  return import(/* @vite-ignore */ /* webpackIgnore: true */ specifier);
+}
+
 function isOffline() {
   try {
     return typeof navigator !== 'undefined' && navigator && navigator.onLine === false;
@@ -1813,11 +1848,21 @@ class Ravensight {
       opts.maxSessions == null ? DEFAULT_MAX_SESSIONS : Math.max(1, Math.floor(Number(opts.maxSessions)) || 1);
     this.debug = Boolean(opts.debug);
     /**
-     * The persisted queue, on by default: events survive a reload, a crash or
-     * a lost network and go out on the next launch. `persistQueue: false`
-     * keeps them in memory only.
+     * The persisted queue, on by default for a game: events survive a reload,
+     * a crash or a lost network and go out on the next launch.
+     * `persistQueue: false` keeps them in memory only. A server
+     * (`ownSession: false`) keeps them in memory by default, because its
+     * processes come and go and should not write a queue file each; an
+     * explicit `persistQueue: true` still turns the file on.
      */
-    this.persistQueue = opts.persistQueue === undefined ? true : Boolean(opts.persistQueue);
+    this.persistQueue = opts.persistQueue === undefined ? opts.ownSession !== false : Boolean(opts.persistQueue);
+    /**
+     * A server that ran 0.15.0 kept a queue file under the old default. With
+     * the new default it is read back once, so its events are still sent,
+     * and deleted at once, so nothing is left on disk that opt-out or a reset
+     * could no longer reach.
+     */
+    this._drainOldQueue = opts.persistQueue === undefined && opts.ownSession === false;
     this._queueDir = opts.queueDir == null ? null : String(opts.queueDir);
     this._injectedStorage = Boolean(opts.storage);
     /** Device fields the game supplies itself: { model, osVersion, gpu }. Merged over what the SDK finds. */
@@ -1991,6 +2036,12 @@ class Ravensight {
     this.captureRequestHosts = (opts.captureRequestHosts || [])
       .filter(isNonEmptyString)
       .map((host) => host.trim().toLowerCase());
+    /**
+     * 4xx statuses a game expects as part of its own flow (a REST backend's
+     * 401, 402 or 409): never captured, so never sent or billed. Only 400 to
+     * 499: a 5xx or a network failure is always a real failure.
+     */
+    this.ignoreRequestStatuses = readIgnoredStatuses(opts.ignoreRequestStatuses);
     /** The game's switches from the settings and session answers. Absent means enabled, no trail. */
     this.errorCapture = { enabled: true, trail: false };
     this._errorHooked = false;
@@ -2131,7 +2182,12 @@ class Ravensight {
    * ended), `tracking_disabled`, `offline`, `rate_limited`, `session_failed`,
    * or null. Concurrent calls share one promise.
    *
-   * @returns {Promise<{trackingEnabled: boolean, sessionReady: boolean, reason: string|null}>}
+   * `ready` is true when tracking is on and the client can send: its own
+   * session is open, or it is a server (`ownSession: false`, reason
+   * `no_own_session`), which is a healthy start. Check `ready`, not
+   * `sessionReady`, to tell a working client from a failed one.
+   *
+   * @returns {Promise<{trackingEnabled: boolean, sessionReady: boolean, reason: string|null, ready: boolean}>}
    */
   init() {
     if (this._disposed || this._disposing) {
@@ -2148,25 +2204,25 @@ class Ravensight {
   async _init() {
     // No key: inert. Nothing on the network, nothing stored.
     if (!this._hasKey) {
-      return { trackingEnabled: false, sessionReady: false, reason: 'no_key' };
+      return initResult(false, false, 'no_key');
     }
 
     // Opt-in and no yes yet: the yes (setEnabled(true)) runs init itself.
     if (!this._consented) {
       this._initRequested = true;
       this._log('waiting for the player to opt in, init() does nothing yet');
-      return { trackingEnabled: false, sessionReady: false, reason: 'no_consent' };
+      return initResult(false, false, 'no_consent');
     }
 
     // Opted out: no settings check, no session, nothing on the network.
     if (!this.enabled) {
       this._log('client is disabled, init() does nothing');
-      return { trackingEnabled: false, sessionReady: false, reason: 'disabled' };
+      return initResult(false, false, 'disabled');
     }
 
     // The key was refused earlier in this run: the run has ended.
     if (this._invalidKey) {
-      return { trackingEnabled: false, sessionReady: false, reason: 'invalid_key' };
+      return initResult(false, false, 'invalid_key');
     }
 
     await this._openQueueAsync();
@@ -2175,13 +2231,13 @@ class Ravensight {
     if (this._playtestClosed) this.trackingEnabled = false;
 
     if (this._invalidKey) {
-      return { trackingEnabled: false, sessionReady: false, reason: 'invalid_key' };
+      return initResult(false, false, 'invalid_key');
     }
 
     if (!this.trackingEnabled) {
       this._log('tracking disabled by server kill switch');
       this.queue.length = 0;
-      return { trackingEnabled: false, sessionReady: false, reason: 'tracking_disabled' };
+      return initResult(false, false, 'tracking_disabled');
     }
 
     let sessionReady = false;
@@ -2201,11 +2257,11 @@ class Ravensight {
     }
 
     if (this._invalidKey) {
-      return { trackingEnabled: false, sessionReady: false, reason: 'invalid_key' };
+      return initResult(false, false, 'invalid_key');
     }
 
     if (!this.trackingEnabled) {
-      return { trackingEnabled: false, sessionReady: false, reason: 'tracking_disabled' };
+      return initResult(false, false, 'tracking_disabled');
     }
 
     this._startTimer();
@@ -2214,7 +2270,7 @@ class Ravensight {
 
     if ((sessionReady || !this.ownSession) && this.queue.length > 0) this._autoFlush();
 
-    return { trackingEnabled: true, sessionReady, reason };
+    return initResult(true, sessionReady, reason);
   }
 
   /**
@@ -2705,9 +2761,14 @@ class Ravensight {
     return this.persistQueue && this._hasKey && this._consented && !this._playtestToken;
   }
 
+  /** Whether a stored queue may be read back: kept ones, and a server's old file once (see _drainOldQueue). */
+  get _queueReadable() {
+    return (this.persistQueue || this._drainOldQueue) && this._hasKey && this._consented && !this._playtestToken;
+  }
+
   /** Opens the store and reads it back once. A bad file is an empty queue, never a crash. */
   _openQueue(modules) {
-    if (this._queueOpened || !this._queueAllowed) return;
+    if (this._queueOpened || !this._queueReadable) return;
     const store = makeQueueStore(this._storage, this._injectedStorage, this.ingestKey, this._queueDir, modules);
     if (!store) return;
     this._queueStore = store;
@@ -2719,6 +2780,15 @@ class Ravensight {
       text = null;
     }
     const restored = this._parseQueue(text);
+    if (!this.persistQueue) {
+      // Read once into memory, then gone from storage: this client keeps no queue there.
+      try {
+        if (text) store.remove();
+      } catch (_err) {
+        // Nothing to remove.
+      }
+      this._queueStore = null;
+    }
     if (restored.length > 0) {
       this.queue = restored.concat(this.queue);
       this.stats.restored += restored.length;
@@ -2731,9 +2801,9 @@ class Ravensight {
 
   /** Node without process.getBuiltinModule: load the file modules once, then open. */
   async _openQueueAsync() {
-    if (this._queueOpened || !this._queueAllowed || isBrowser() || this._injectedStorage) return;
+    if (this._queueOpened || !this._queueReadable || isBrowser() || this._injectedStorage) return;
     try {
-      const loaded = await Promise.all([import('node:fs'), import('node:path'), import('node:os')]);
+      const loaded = await Promise.all([importNodeBuiltin('fs'), importNodeBuiltin('path'), importNodeBuiltin('os')]);
       this._openQueue({ fs: loaded[0], path: loaded[1], os: loaded[2] });
       this._schedulePersist();
     } catch (_err) {
@@ -2942,6 +3012,7 @@ class Ravensight {
 
   /** A failed request: `status` 0 is a network failure. */
   _captureRequest(info, status) {
+    if (status >= 400 && status < 500 && this.ignoreRequestStatuses.includes(status)) return false;
     if (!this._requestHostAllowed(info.url)) return false;
     const message =
       info.method + ' ' + info.url.host + templatePath(info.url.pathname) + ' ' + (status > 0 ? status : 'network');
@@ -3270,7 +3341,7 @@ class Ravensight {
       const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
       const webp = String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
       if (!png && !jpeg && !webp) bad('Screenshot must be PNG, JPEG or WebP.');
-      const subtle = globalThis.crypto?.subtle || (typeof process !== 'undefined' && process.versions?.node ? (await import('node:crypto')).webcrypto.subtle : null);
+      const subtle = globalThis.crypto?.subtle || (typeof process !== 'undefined' && process.versions?.node ? (await importNodeBuiltin('crypto')).webcrypto.subtle : null);
       if (!subtle) throw new RavensightError('Screenshot hashing needs Web Crypto (HTTPS or localhost in a browser).', 'crypto_unavailable');
       payload.sha256 = Array.from(new Uint8Array(await subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
       payload.image = true; payload.bytes = bytes.length;
@@ -5050,7 +5121,7 @@ class Ravensight {
 // Website mode deliberately has no player authentication or free-form data.
 const SITE_ATTRIBUTION = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'utm_id', 'utm_source_platform', 'gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid', 'ttclid', 'rs_link'];
 // Mirrored from the platform public-events.json contract, version 3.
-const SITE_PUBLIC_EVENTS = {"version":3,"limits":{"properties":24,"propertyBytes":4096,"batch":50,"engagementSummariesPerPage":6,"periodicSummaryMs":300000},"types":{"token":{"type":"string","max":80,"pattern":"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"},"slug":{"type":"string","max":120,"pattern":"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"},"catalog":{"type":"string","max":24,"pattern":"^[0-9]+$"},"path":{"type":"string","max":500,"pattern":"^/[^?#@\\\\]*$"},"count":{"type":"number","integer":true,"min":0,"max":1000000},"position":{"type":"number","integer":true,"min":1,"max":100},"flag":{"type":"boolean"},"campaign_tag":{"type":"string","max":60,"pattern":"^[a-z0-9_.-]{1,60}$"},"location":{"type":"enum","values":["header","footer","body","hero","sidebar","inline","bottom","nav"]},"form":{"type":"enum","values":["newsletter","contact","careers","support"]},"failure":{"type":"enum","values":["rejected","network","validation","unavailable"]},"error":{"type":"enum","values":["type_error","range_error","syntax_error","reference_error","network","unknown"]},"component":{"type":"enum","values":["runtime","promise","auth","play_catalog","play_transport","form"]},"product":{"type":"enum","values":["realityse","ravensight"]},"surface":{"type":"enum","values":["marketing","website","docs","blog"]}},"common":{"product":"product","surface":"surface","landing_page":"token","landing_version":"token"},"contextEvents":{"signup_form_viewed":"signup","signup_failed":"signup","checkout_failed":"checkout"},"events":{"signup_form_viewed":{},"signup_failed":{"code":{"type":"enum","values":["email_unconfirmed","invalid_input","email_in_use","rate_limited","network","unavailable","unknown"]}},"checkout_failed":{"plan":{"type":"enum","values":["monthly","annual"]},"code":{"type":"enum","values":["billing_disabled","billing_misconfigured","already_subscribed","invalid_plan","rate_limited","network","unavailable","unknown"]}},"navigation_click":{"location":"location","route":"token"},"game_link_click":{"catalog_id":"catalog","action":{"type":"enum","values":["play","learn_more","catalog","store","website"]},"destination":{"type":"enum","values":["apple","google_play","steam","game_site"]}},"external_link_click":{"destination":"token","location":"location"},"promotion_action":{"action":{"type":"enum","values":["dismiss","open"]}},"content_filter_change":{"section":{"type":"enum","values":["games","shop","play","accordion"]},"value":"slug"},"content_link_click":{"content_id":"slug","section":{"type":"enum","values":["blog","news","press","play"]},"action":{"type":"enum","values":["open","cta"]}},"form_submit_attempt":{"form":"form"},"form_submit_success":{"form":"form"},"form_submit_failure":{"form":"form","error_code":"failure"},"page_not_found":{"route":{"type":"enum","values":["not_found"]},"referrer":{"type":"enum","values":["internal","external","none"]}},"diagnostic":{"error_code":"error","component":"component"},"website_error":{"fingerprint":"token","error_code":"error","component":"component"},"cta_dashboard_clicked":{"section":"token","cta_location":"token"},"cta_docs_clicked":{"section":"token"},"sdk_repo_clicked":{"repo":"slug"},"pricing_viewed":{},"landing_page_viewed":{},"landing_cta_clicked":{"cta_location":"token","destination":"path"},"landing_stage_selected":{"stage":"token","stage_number":"position"},"landing_faq_opened":{"question_number":"position"},"landing_section_viewed":{"section":"token"},"ad_school_searched":{"found":"flag"},"ad_school_picked":{"classification":{"type":"enum","values":["1A","2A","3A","4A","5A","6A"]},"locked":"flag"},"ad_cta_clicked":{"placement":{"type":"enum","values":["hero","job_card_free","job_card","job_card_subscribe","finish","sticky"]},"picked":"flag","locked":"flag"},"ad_landing_viewed":{"source":"campaign_tag","medium":"campaign_tag","campaign":"campaign_tag","content":"campaign_tag"},"download":{"catalog_id":"catalog","destination":"token"},"outbound_click":{"destination":"token","location":"location"}}};
+const SITE_PUBLIC_EVENTS = {"version":4,"limits":{"properties":24,"propertyBytes":4096,"batch":50,"engagementSummariesPerPage":6,"periodicSummaryMs":300000},"types":{"token":{"type":"string","max":80,"pattern":"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"},"slug":{"type":"string","max":120,"pattern":"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"},"catalog":{"type":"string","max":24,"pattern":"^[0-9]+$"},"path":{"type":"string","max":500,"pattern":"^/[^?#@\\\\]*$"},"count":{"type":"number","integer":true,"min":0,"max":1000000},"position":{"type":"number","integer":true,"min":1,"max":100},"flag":{"type":"boolean"},"campaign_tag":{"type":"string","max":60,"pattern":"^[a-z0-9_.-]{1,60}$"},"location":{"type":"enum","values":["header","footer","body","hero","sidebar","inline","bottom","nav"]},"form":{"type":"enum","values":["newsletter","contact","careers","support"]},"failure":{"type":"enum","values":["rejected","network","validation","unavailable"]},"error":{"type":"enum","values":["type_error","range_error","syntax_error","reference_error","network","unknown"]},"component":{"type":"enum","values":["runtime","promise","auth","form"]},"surface":{"type":"enum","values":["marketing","website","docs","blog"]}},"common":{"surface":"surface","landing_page":"token","landing_version":"token"},"contextEvents":{"signup_form_viewed":"signup","signup_failed":"signup","checkout_failed":"checkout"},"events":{"signup_form_viewed":{},"signup_failed":{"code":{"type":"enum","values":["email_unconfirmed","invalid_input","email_in_use","rate_limited","network","unavailable","unknown"]}},"checkout_failed":{"plan":{"type":"enum","values":["monthly","annual"]},"code":{"type":"enum","values":["billing_disabled","billing_misconfigured","already_subscribed","invalid_plan","rate_limited","network","unavailable","unknown"]}},"navigation_click":{"location":"location","route":"token"},"game_link_click":{"catalog_id":"catalog","action":{"type":"enum","values":["play","learn_more","catalog","store","website"]},"destination":{"type":"enum","values":["apple","google_play","steam","game_site"]}},"external_link_click":{"destination":"token","location":"location"},"promotion_action":{"action":{"type":"enum","values":["dismiss","open"]}},"content_filter_change":{"section":{"type":"enum","values":["games","shop","play","accordion"]},"value":"slug"},"content_link_click":{"content_id":"slug","section":{"type":"enum","values":["blog","news","press","play"]},"action":{"type":"enum","values":["open","cta"]}},"form_submit_attempt":{"form":"form"},"form_submit_success":{"form":"form"},"form_submit_failure":{"form":"form","error_code":"failure"},"page_not_found":{"route":{"type":"enum","values":["not_found"]},"referrer":{"type":"enum","values":["internal","external","none"]}},"diagnostic":{"error_code":"error","component":"component"},"website_error":{"fingerprint":"token","error_code":"error","component":"component"},"landing_page_viewed":{},"landing_cta_clicked":{"cta_location":"token","destination":"path"},"landing_faq_opened":{"question_number":"position"},"landing_section_viewed":{"section":"token"},"download":{"catalog_id":"catalog","destination":"token"},"outbound_click":{"destination":"token","location":"location"},"press_kit_action":{"action":{"type":"enum","values":["view","download","copy"]},"asset":{"type":"enum","values":["press_kit","fact_sheet","logo","screenshot","key_art","trailer","other"]},"location":"location"},"trailer_played":{"trailer_id":"slug","location":"location","autoplay":"flag"},"wishlist_clicked":{"store":"token","location":"location","catalog_id":"catalog"}}};
 const SITE_SESSION_MS = 30 * 60 * 1000;
 const SITE_MEMORY_STORAGE = new MemoryStorage();
 // Advertising click IDs are often long opaque strings. Length alone is not a

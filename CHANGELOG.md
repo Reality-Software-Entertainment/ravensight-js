@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.16.0 - 2026-12-05
+
+* Browser bundles build with no warning. Vite 8 and Rolldown warned that
+  `node:fs`, `node:path`, `node:os` and `node:crypto` were "externalized for
+  browser compatibility", and webpack refused the build. Those modules are
+  loaded only on Node paths (the disk queue and screenshot hashing, and
+  `node:net` in the pause hook), now through a specifier that is not a
+  string literal, which no bundler resolves. Node behaviour is unchanged. A
+  test fails if a literal `import('node:...')` comes back, and bundles each
+  entry for the browser with esbuild and asserts zero warnings.
+* `ignoreRequestStatuses`, default `[]`. 4xx statuses a game expects as part
+  of its own flow, such as `[401, 402, 409]` on a REST backend: a request that
+  fails with one is never captured, so it is never sent or billed and does
+  not use the device caps. Only whole numbers from 400 to 499; any other
+  value throws a `TypeError`, because a 5xx or a network failure is always
+  captured. With the default every same-site 4xx is still a `warning`.
+* `persistQueue` defaults to `false` with `ownSession: false`: a server keeps
+  its queue in memory, so its processes do not each write a queue file. An
+  explicit `persistQueue: true` still turns the file on. A game client
+  keeps the old default, `true`. A server upgraded from 0.15.0 that left a
+  queue file under the old default reads it back once, so those events are
+  still sent, and deletes it at once.
+* `init()` adds `ready`: true when tracking is on and the client can send,
+  with its own session open or as a server with `ownSession: false` (reason
+  `no_own_session`, a healthy start that older callers printed as a
+  warning). Check `ready` rather than `sessionReady`.
+* The website event registry (`SITE_PUBLIC_EVENTS`, `dist/site.js` and the
+  website event types) now holds only generic studio-website events, the
+  public subset of the platform's registry, contract version 4. Removed:
+  Ravensight's and RealitySE's own company events (`cta_dashboard_clicked`,
+  `cta_docs_clicked`, `sdk_repo_clicked`, `pricing_viewed`,
+  `landing_stage_selected`, `ad_school_searched`, `ad_school_picked`,
+  `ad_cta_clicked`, `ad_landing_viewed`), the `product` common property,
+  and the company-only `play_catalog` and `play_transport` component values.
+  Those names now behave like any unregistered name: allowed bare, refused
+  with properties. Added: `press_kit_action`, `trailer_played` and
+  `wishlist_clicked`. `scripts/site-registry.mjs` copies the subset from the
+  platform, and a test compares the two when the platform repository is
+  beside this one.
+
 ## 0.15.0 - 2026-12-04
 
 * `ownSession: false`, for a server that tracks only for players. `init()`

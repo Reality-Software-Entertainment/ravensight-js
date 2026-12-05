@@ -16,7 +16,9 @@
 // the runner plays it in real time.
 //
 // node:net and node:crypto are loaded with import() when the channel starts,
-// so a browser bundle that includes this file never pulls them in.
+// so a browser bundle that includes this file never pulls them in. The
+// specifier is built, not a string literal, so a browser bundler neither
+// resolves nor externalizes it and prints no warning.
 
 import { VERSION } from './index.js';
 
@@ -34,6 +36,12 @@ const LIMITS = Object.freeze({
   advanceMax: 10000,
   guardExtra: 5000,
 });
+
+/** A Node built-in at run time: in Node exactly the built-in `node:<name>`. */
+function importNodeBuiltin(name) {
+  const specifier = 'node:' + name;
+  return import(/* @vite-ignore */ /* webpackIgnore: true */ specifier);
+}
 
 const CONTROL_RE = /^tcp:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/([0-9a-f]{64})$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
@@ -864,7 +872,7 @@ export async function startPlaytestControl(options = {}) {
   let net;
   let nodeCrypto;
   try {
-    [net, nodeCrypto] = await Promise.all([import('node:net'), import('node:crypto')]);
+    [net, nodeCrypto] = await Promise.all([importNodeBuiltin('net'), importNodeBuiltin('crypto')]);
   } catch (_err) {
     return false;
   }
