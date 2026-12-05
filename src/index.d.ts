@@ -116,8 +116,16 @@ export interface RavensightOptions {
    */
   captureRequestHosts?: string[];
   /**
+   * 4xx statuses your game expects as part of its own flow (a REST backend's 401, 402 or 409):
+   * a request that fails with one is never captured, so it is never sent or billed. Whole numbers
+   * from 400 to 499 only; anything else throws a TypeError, because a 5xx or a network failure is
+   * always captured. Default none: every same-site 4xx is captured as a `warning`.
+   */
+  ignoreRequestStatuses?: number[];
+  /**
    * Keep the queue in storage (a browser's localStorage entry per key, or a file per key in Node) so
-   * events survive a reload, a crash or a lost network. Default true.
+   * events survive a reload, a crash or a lost network. Default true, or false with
+   * `ownSession: false` (a server keeps its queue in memory unless you pass true).
    */
   persistQueue?: boolean;
   /** Node only: the directory for the queue file. Default `~/.ravensight`. */
@@ -275,6 +283,11 @@ export interface InitResult {
   sessionReady: boolean;
   /** null when the session is ready. */
   reason: InitReason | null;
+  /**
+   * True when tracking is on and the client can send: its own session is open, or it is a server
+   * (`ownSession: false`, reason `no_own_session`), which is a healthy start. Check this one.
+   */
+  ready: boolean;
 }
 
 export interface RavensightLastError {
@@ -405,6 +418,10 @@ export declare class Ravensight {
   readonly captureErrors: boolean;
   readonly captureDeadClicks: boolean;
   readonly captureRequestHosts: readonly string[];
+  /** The 4xx statuses never captured, from the `ignoreRequestStatuses` option. */
+  readonly ignoreRequestStatuses: readonly number[];
+  /** Whether the queue is kept in storage; see the `persistQueue` option. */
+  readonly persistQueue: boolean;
   /** The game's switches from the settings and session answers. */
   readonly errorCapture: { enabled: boolean; trail: boolean };
   /** True while this client's error hooks are installed. */

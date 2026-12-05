@@ -3,6 +3,9 @@
 // automatic error capture is installed, and no error carries a trail.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import Ravensight, { MemoryStorage } from '../src/index.js';
 import { startMockServer } from './helpers/mock-server.js';
@@ -39,7 +42,7 @@ test('init opens no session for the client itself and reports no_own_session', a
   assert.equal(rs.ownSession, false);
   assert.equal(rs.deviceId, null);
   const result = await rs.init();
-  assert.deepEqual(result, { trackingEnabled: true, sessionReady: false, reason: 'no_own_session' });
+  assert.deepEqual(result, { trackingEnabled: true, sessionReady: false, reason: 'no_own_session', ready: true });
   assert.equal(s.state.requests.filter((r) => r.path === '/api/v1/settings').length, 1, 'settings are still checked');
   assert.deepEqual(s.state.sessionDevices, [], 'no session at boot');
   assert.equal(rs._timer === null, true, 'autoFlushMs 0 means no timer');
@@ -185,4 +188,77 @@ test('the default client keeps automatic capture and its trail exactly as before
   const error = rs.queue.find((item) => item.event === 'error');
   assert.equal(error.deviceId, 'host');
   assert.match(error.data.rs_trail, /track step/);
+});
+
+test('ready is true on a healthy server start and false when tracking is off', async (t) => {
+  const s = await server(t);
+  const rs = makeServerClient(s);
+  t.after(() => rs.dispose({ flush: false }));
+  const result = await rs.init();
+  assert.equal(result.ready, true, 'no_own_session is a healthy start');
+  assert.equal(result.sessionReady, false);
+
+  const off = await server(t, { trackingEnabled: false });
+  const disabled = makeServerClient(off);
+  t.after(() => disabled.dispose({ flush: false }));
+  assert.deepEqual(await disabled.init(), { trackingEnabled: false, sessionReady: false, reason: 'tracking_disabled', ready: false });
+});
+
+test('persistQueue defaults to false with ownSession: false, and an explicit true still wins', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-own-session-queue-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const s = await server(t, { batchStatus: 503 });
+  const base = { ingestKey: INGEST_KEY, apiUrl: s.url, platform: 'server', ownSession: false, autoFlushMs: 0, storage: undefined, queueDir: dir, random: () => 0.5 };
+
+  const memory = new Ravensight(base);
+  t.after(() => memory.dispose({ flush: false }));
+  assert.equal(memory.persistQueue, false);
+  await memory.init();
+  memory.track('match_finished', { mode: 'duel' }, { deviceId: 'player-1' });
+  await memory.flush();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(readdirSync(dir), [], 'no queue file by default for a server');
+
+  const disk = new Ravensight({ ...base, persistQueue: true });
+  t.after(() => disk.dispose({ flush: false }));
+  assert.equal(disk.persistQueue, true);
+  await disk.init();
+  disk.track('match_finished', { mode: 'duel' }, { deviceId: 'player-1' });
+  await disk.flush();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(readdirSync(dir).length, 1, 'an explicit persistQueue: true still writes the queue file');
+
+  // A game client (own session) keeps the old default.
+  const game = new Ravensight({ ingestKey: INGEST_KEY, apiUrl: s.url, platform: 'test', autoFlushMs: 0, storage: new MemoryStorage(), autoEvents: false });
+  t.after(() => game.dispose({ flush: false }));
+  assert.equal(game.persistQueue, true);
+  assert.equal(new Ravensight({ ingestKey: INGEST_KEY, ownSession: false, persistQueue: false, storage: new MemoryStorage() }).persistQueue, false);
+});
+
+test('a server upgraded from the old default sends its old queue file once and deletes it', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-own-session-old-queue-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const s = await server(t, { origins: true });
+  // A 0.15.0 server wrote its queue file under the old default.
+  const old = new Ravensight({ ingestKey: INGEST_KEY, apiUrl: s.url, platform: 'server', ownSession: false, persistQueue: true, autoFlushMs: 0, queueDir: dir });
+  t.after(() => old.dispose({ flush: false }));
+  s.state.batchStatus = 503;
+  await old.init();
+  old.track('match_finished', { mode: 'duel' }, { deviceId: 'player-1' });
+  await old.flush();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(readdirSync(dir).length, 1);
+
+  s.state.batchStatus = null;
+  const upgraded = new Ravensight({ ingestKey: INGEST_KEY, apiUrl: s.url, platform: 'server', ownSession: false, autoFlushMs: 0, queueDir: dir });
+  t.after(() => upgraded.dispose({ flush: false }));
+  assert.equal(upgraded.persistQueue, false);
+  assert.equal(upgraded.queue.length, 1, 'read back once');
+  assert.deepEqual(readdirSync(dir), [], 'and removed from disk at once');
+  await upgraded.init(); // starts the flush of the restored event
+  for (let i = 0; i < 50 && upgraded.queue.length > 0; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(s.state.batches.flatMap((b) => b.events).filter((e) => e.event === 'match_finished').length, 1);
+  upgraded.track('match_finished', { mode: 'duel' }, { deviceId: 'player-2' });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(readdirSync(dir), [], 'nothing new is written');
 });

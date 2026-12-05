@@ -1,6 +1,6 @@
 {
   "name": "ravensight",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Official JavaScript SDK for Ravensight player analytics. Browser and Node, zero dependencies: sessions, batched events, offline queue.",
   "license": "MIT",
   "author": "Reality Software Entertainment",
@@ -69,6 +69,7 @@
     "prepare": "node -e \"try{require('child_process').execFileSync('git',['config','core.hooksPath','.githooks'],{stdio:'ignore'})}catch(e){}\""
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "typescript": "5.9.3"
   }
 }
